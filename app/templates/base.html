@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}FreshPrice{% endblock %} — FreshPrice</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='vendor/bootstrap/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
+</head>
+<body class="bg-body-tertiary d-flex flex-column min-vh-100">
+<nav class="navbar navbar-expand-lg bg-success" data-bs-theme="dark">
+    <div class="container">
+        <a class="navbar-brand fw-semibold" href="{{ url_for('dashboard') }}">FreshPrice</a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav"
+                aria-controls="mainNav" aria-expanded="false" aria-label="Открыть меню">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="mainNav">
+            <ul class="navbar-nav me-auto">
+                <li class="nav-item">
+                    <a class="nav-link {% if active_page == 'dashboard' %}active{% endif %}"
+                       href="{{ url_for('dashboard') }}">Главная</a>
+                </li>
+            </ul>
+        </div>
+    </div>
+</nav>
+
+<main class="container py-4 flex-grow-1">
+    {% block content %}{% endblock %}
+</main>
+
+<footer class="border-top py-3 bg-white">
+    <div class="container small text-secondary">
+        FreshPrice — меньше списаний, больше продаж
+    </div>
+</footer>
+
+<script src="{{ url_for('static', path='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
+</body>
+</html>

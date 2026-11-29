@@ -1,0 +1,5 @@
+/* FreshPrice custom styles (on top of Bootstrap 5) */
+
+.navbar-brand {
+    letter-spacing: 0.02em;
+}

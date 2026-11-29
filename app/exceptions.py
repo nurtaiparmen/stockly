@@ -1,0 +1,31 @@
+"""Domain exceptions raised by services and mapped to HTTP responses in one place."""
+
+
+class DomainError(Exception):
+    """Base class for business-rule errors."""
+
+    status_code: int = 400
+    code: str = "domain_error"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class NotFoundError(DomainError):
+    status_code = 404
+    code = "not_found"
+
+
+class ConflictError(DomainError):
+    """The request is valid but conflicts with current state (e.g. insufficient stock)."""
+
+    status_code = 409
+    code = "conflict"
+
+
+class BusinessRuleError(DomainError):
+    """The request breaks a business rule (e.g. selling an expired batch)."""
+
+    status_code = 422
+    code = "business_rule_violation"

@@ -1,0 +1,17 @@
+# FreshPrice MVP — pinned direct dependencies (Python 3.12+)
+
+# Web framework and server
+fastapi==0.165.0
+uvicorn==0.55.0
+python-multipart==0.0.34
+
+# Data and validation
+sqlalchemy==2.0.58
+pydantic==2.14.4
+
+# Templates
+jinja2==3.1.6
+
+# Testing
+pytest==9.2.0
+httpx==0.29.0
