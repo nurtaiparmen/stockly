@@ -21,6 +21,10 @@
                     <a class="nav-link {% if active_page == 'dashboard' %}active{% endif %}"
                        href="{{ url_for('dashboard') }}">Главная</a>
                 </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if active_page == 'products' %}active{% endif %}"
+                       href="{{ url_for('product_list') }}">Товары</a>
+                </li>
             </ul>
         </div>
     </div>

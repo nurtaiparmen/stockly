@@ -19,11 +19,25 @@ uvicorn app.main:app --reload
 ```
 
 - Web UI: http://127.0.0.1:8000/
+- Products: http://127.0.0.1:8000/products
 - API docs: http://127.0.0.1:8000/docs
 - Health check: http://127.0.0.1:8000/api/v1/health
 
 The SQLite database file `freshprice.db` is created in the project root on first start.
 To use a different file, set `FRESHPRICE_DATABASE_URL`, for example `sqlite:///./dev.db`.
+
+## Catalog API
+
+| Method | Path | Notes |
+|---|---|---|
+| POST, GET | `/api/v1/categories` | list filter: `q` |
+| GET, PATCH | `/api/v1/categories/{id}` | |
+| POST, GET | `/api/v1/products` | list filters: `q`, `category_id`, `status` (`active` default, `inactive`, `all`), `limit`, `offset` |
+| GET, PATCH, DELETE | `/api/v1/products/{id}` | DELETE is a soft delete (`is_active = false`) |
+
+Prices are sent as `price_minor` in tiyn (450 KZT = `45000`). A category's `max_discount_percent` is 0–90.
+Category names are unique ignoring case; SKUs are stored upper-case and stay reserved after a soft delete.
+Categories have no web page yet: create them through http://127.0.0.1:8000/docs.
 
 ## Test
 

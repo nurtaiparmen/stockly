@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% set heading = "Изменить товар" if product_id else "Новый товар" %}
+
+{% block title %}{{ heading }}{% endblock %}
+
+{% macro invalid(field) %}{% if field in errors %}is-invalid{% endif %}{% endmacro %}
+{% macro feedback(field) %}{% if field in errors %}<div class="invalid-feedback">{{ errors[field] }}</div>{% endif %}{% endmacro %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-7">
+        <h1 class="h3 mb-3">{{ heading }}</h1>
+
+        {% if errors %}
+        <div class="alert alert-danger" role="alert">Товар не сохранён. Исправьте отмеченные поля.</div>
+        {% endif %}
+        {% if not categories %}
+        <div class="alert alert-warning" role="alert">
+            Пока нет ни одной категории. Сначала создайте категорию через
+            <a href="/docs#/categories">API</a>.
+        </div>
+        {% endif %}
+
+        <form class="bg-white rounded-3 shadow-sm p-4" method="post" novalidate
+              action="{{ url_for('product_update', product_id=product_id) if product_id else url_for('product_create') }}">
+            <div class="mb-3">
+                <label class="form-label" for="sku">Артикул (SKU)</label>
+                <input class="form-control {{ invalid('sku') }}" id="sku" name="sku" maxlength="64" value="{{ form.sku }}">
+                {{ feedback('sku') }}
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="name">Название</label>
+                <input class="form-control {{ invalid('name') }}" id="name" name="name" maxlength="200" value="{{ form.name }}">
+                {{ feedback('name') }}
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="category_id">Категория</label>
+                <select class="form-select {{ invalid('category_id') }}" id="category_id" name="category_id">
+                    <option value="">Выберите категорию</option>
+                    {% for category in categories %}
+                    <option value="{{ category.id }}" {% if category.id|string == form.category_id %}selected{% endif %}>{{ category.name }}</option>
+                    {% endfor %}
+                </select>
+                {{ feedback('category_id') }}
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="price">Цена, ₸</label>
+                <input class="form-control {{ invalid('price_minor') }}" id="price" name="price" inputmode="decimal" value="{{ form.price }}">
+                {{ feedback('price_minor') }}
+            </div>
+            {% if product_id %}
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="is_active" name="is_active" value="true" {% if form.is_active %}checked{% endif %}>
+                <label class="form-check-label" for="is_active">Товар активен</label>
+                <div class="form-text">Снимите отметку, чтобы убрать товар из каталога. Данные сохранятся.</div>
+            </div>
+            {% endif %}
+            <div class="d-flex gap-2">
+                <button class="btn btn-success" type="submit">Сохранить</button>
+                <a class="btn btn-outline-secondary" href="{{ url_for('product_list') }}">Отмена</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

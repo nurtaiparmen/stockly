@@ -29,3 +29,15 @@ class BusinessRuleError(DomainError):
 
     status_code = 422
     code = "business_rule_violation"
+
+
+class DuplicateCategoryNameError(ConflictError):
+    pass
+
+
+class DuplicateSkuError(ConflictError):
+    pass
+
+
+class UnknownCategoryError(BusinessRuleError):
+    """A product refers to a category that does not exist."""
