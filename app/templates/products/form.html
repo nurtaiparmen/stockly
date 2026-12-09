@@ -35,6 +35,12 @@
                 {{ feedback('name') }}
             </div>
             <div class="mb-3">
+                <label class="form-label" for="barcode">Штрихкод</label>
+                <input class="form-control {{ invalid('barcode') }}" id="barcode" name="barcode" inputmode="numeric" maxlength="64" value="{{ form.barcode }}">
+                {{ feedback('barcode') }}
+                <div class="form-text">Необязательно. Только цифры, от 8 до 14.</div>
+            </div>
+            <div class="mb-3">
                 <label class="form-label" for="category_id">Категория</label>
                 <select class="form-select {{ invalid('category_id') }}" id="category_id" name="category_id">
                     <option value="">Выберите категорию</option>
@@ -48,6 +54,12 @@
                 <label class="form-label" for="price">Цена, ₸</label>
                 <input class="form-control {{ invalid('price_minor') }}" id="price" name="price" inputmode="decimal" value="{{ form.price }}">
                 {{ feedback('price_minor') }}
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="market_price">Рыночная цена, ₸</label>
+                <input class="form-control {{ invalid('market_price_minor') }}" id="market_price" name="market_price" inputmode="decimal" value="{{ form.market_price }}">
+                {{ feedback('market_price_minor') }}
+                <div class="form-text">Необязательно. Ориентир: цена похожего товара у конкурентов рядом с магазином.</div>
             </div>
             {% if product_id %}
             <div class="form-check mb-3">

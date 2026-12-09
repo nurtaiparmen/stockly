@@ -39,5 +39,9 @@ class DuplicateSkuError(ConflictError):
     pass
 
 
+class DuplicateBarcodeError(ConflictError):
+    pass
+
+
 class UnknownCategoryError(BusinessRuleError):
     """A product refers to a category that does not exist."""

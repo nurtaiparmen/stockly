@@ -13,7 +13,7 @@ DEFAULT_DATABASE_URL = f"sqlite:///{(PROJECT_ROOT / 'freshprice.db').as_posix()}
 
 @dataclass(frozen=True)
 class Settings:
-    app_name: str = "FreshPrice"
+    app_name: str = "Stockly"
     database_url: str = DEFAULT_DATABASE_URL
     currency_code: str = "KZT"
     currency_symbol: str = "₸"

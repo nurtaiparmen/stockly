@@ -1,4 +1,4 @@
-"""FreshPrice application factory.
+"""Stockly application factory.
 
 Run locally:  uvicorn app.main:app --reload
 """

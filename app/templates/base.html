@@ -3,14 +3,14 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}FreshPrice{% endblock %} — FreshPrice</title>
+    <title>{% block title %}Stockly{% endblock %} — Stockly</title>
     <link rel="stylesheet" href="{{ url_for('static', path='vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
 </head>
 <body class="bg-body-tertiary d-flex flex-column min-vh-100">
 <nav class="navbar navbar-expand-lg bg-success" data-bs-theme="dark">
     <div class="container">
-        <a class="navbar-brand fw-semibold" href="{{ url_for('dashboard') }}">FreshPrice</a>
+        <a class="navbar-brand fw-semibold" href="{{ url_for('dashboard') }}">Stockly</a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav"
                 aria-controls="mainNav" aria-expanded="false" aria-label="Открыть меню">
             <span class="navbar-toggler-icon"></span>
@@ -36,7 +36,7 @@
 
 <footer class="border-top py-3 bg-white">
     <div class="container small text-secondary">
-        FreshPrice — меньше списаний, больше продаж
+        Stockly — меньше списаний, больше продаж
     </div>
 </footer>
 

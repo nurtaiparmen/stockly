@@ -15,7 +15,7 @@
 <form class="row g-2 mb-3" method="get" action="{{ url_for('product_list') }}">
     <div class="col-md-5">
         <input class="form-control" type="search" name="q" value="{{ q }}"
-               placeholder="Название или артикул" aria-label="Поиск по названию или артикулу">
+               placeholder="Название, артикул или штрихкод" aria-label="Поиск по названию, артикулу или штрихкоду">
     </div>
     <div class="col-md-3">
         <select class="form-select" name="category_id" aria-label="Категория">
@@ -43,9 +43,11 @@
         <thead>
         <tr>
             <th scope="col">Артикул</th>
+            <th scope="col">Штрихкод</th>
             <th scope="col">Название</th>
             <th scope="col">Категория</th>
             <th scope="col" class="text-end">Цена, ₸</th>
+            <th scope="col" class="text-end">Рыночная цена, ₸</th>
             <th scope="col">Статус</th>
             <th scope="col"><span class="visually-hidden">Действия</span></th>
         </tr>
@@ -54,9 +56,11 @@
         {% for product in products %}
         <tr>
             <td><code>{{ product.sku }}</code></td>
+            <td>{% if product.barcode %}<code>{{ product.barcode }}</code>{% else %}<span class="text-secondary">—</span>{% endif %}</td>
             <td>{{ product.name }}</td>
             <td>{{ product.category.name }}</td>
             <td class="text-end text-nowrap">{{ format_price(product.price_minor) }}</td>
+            <td class="text-end text-nowrap">{% if product.market_price_minor is not none %}{{ format_price(product.market_price_minor) }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
             <td>
                 {% if product.is_active %}
                 <span class="badge text-bg-success">Активен</span>

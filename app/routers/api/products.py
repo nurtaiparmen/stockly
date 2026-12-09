@@ -22,13 +22,14 @@ def create_product(data: ProductCreate, db: Session = Depends(get_db)) -> Produc
 def list_products(
     q: Annotated[str | None, Query(max_length=200)] = None,
     category_id: Annotated[int | None, Query(ge=1, le=MAX_DB_ID)] = None,
+    barcode: Annotated[str | None, Query(max_length=64)] = None,
     status_filter: Annotated[ProductStatus, Query(alias="status")] = "active",
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0, le=MAX_DB_ID)] = 0,
     db: Session = Depends(get_db),
 ) -> list[Product]:
     return catalog_service.list_products(
-        db, q=q, category_id=category_id, status=status_filter, limit=limit, offset=offset
+        db, q=q, category_id=category_id, barcode=barcode, status=status_filter, limit=limit, offset=offset
     )
 
 

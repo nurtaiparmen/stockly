@@ -12,6 +12,8 @@ FIELD_MESSAGES = {
     "name": "Введите название не длиннее 200 символов.",
     "category_id": "Выберите категорию.",
     "price_minor": "Введите цену больше нуля, не более двух знаков после запятой (например, 450 или 450,50).",
+    "barcode": "Штрихкод должен состоять только из цифр (от 8 до 14). Можно оставить поле пустым.",
+    "market_price_minor": "Введите рыночную цену больше нуля, не более двух знаков после запятой, или оставьте поле пустым.",
 }
 
 
@@ -23,18 +25,29 @@ class ProductForm:
     name: str = ""
     category_id: str = ""
     price: str = ""
+    barcode: str = ""
+    market_price: str = ""
     is_active: bool = True
 
     def validate(self) -> tuple[ProductCreate | None, dict[str, str]]:
         payload: dict = {"sku": self.sku, "name": self.name}
         if self.category_id.isdecimal() and len(self.category_id) < 19:
             payload["category_id"] = int(self.category_id)
+        errors: dict[str, str] = {}
         try:
             payload["price_minor"] = parse_price_to_minor(self.price)
         except ValueError:
             pass  # reported below as a missing price
+        if self.barcode.strip():
+            payload["barcode"] = self.barcode
+        if self.market_price.strip():
+            try:
+                payload["market_price_minor"] = parse_price_to_minor(self.market_price)
+            except ValueError:
+                errors["market_price_minor"] = FIELD_MESSAGES["market_price_minor"]
         try:
-            return ProductCreate(**payload), {}
+            data = ProductCreate(**payload)
         except ValidationError as exc:
             fields = [str(error["loc"][0]) for error in exc.errors()]
-            return None, {field: FIELD_MESSAGES[field] for field in fields}
+            return None, errors | {field: FIELD_MESSAGES[field] for field in fields}
+        return (None, errors) if errors else (data, {})

@@ -1,11 +1,14 @@
 """Catalog business logic: categories and products."""
 
+from collections.abc import Callable
+
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.exceptions import (
     ConflictError,
+    DuplicateBarcodeError,
     DuplicateCategoryNameError,
     DuplicateSkuError,
     NotFoundError,
@@ -21,14 +24,18 @@ from app.schemas.catalog import (
 )
 
 
-def _commit(db: Session, duplicate_error: ConflictError) -> None:
-    """Commit; turn a lost uniqueness race into the same error as the pre-check."""
+def _commit(db: Session, duplicate_error: Callable[[str], ConflictError]) -> None:
+    """Commit; turn a lost uniqueness race into the same error as the pre-check.
+
+    `duplicate_error` receives the database message to tell which unique column was hit.
+    """
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        if "UNIQUE constraint failed" in str(exc.orig):
-            raise duplicate_error from exc
+        message = str(exc.orig)
+        if "UNIQUE constraint failed" in message:
+            raise duplicate_error(message) from exc
         raise
 
 
@@ -65,7 +72,7 @@ def create_category(db: Session, data: CategoryCreate) -> Category:
     _ensure_category_name_free(db, data.name)
     category = Category(**data.model_dump())
     db.add(category)
-    _commit(db, _duplicate_category(data.name))
+    _commit(db, lambda _message: _duplicate_category(data.name))
     return category
 
 
@@ -76,7 +83,7 @@ def update_category(db: Session, category_id: int, data: CategoryUpdate) -> Cate
         _ensure_category_name_free(db, changes["name"], exclude_id=category.id)
     for field, value in changes.items():
         setattr(category, field, value)
-    _commit(db, _duplicate_category(category.name))
+    _commit(db, lambda _message: _duplicate_category(category.name))
     return category
 
 
@@ -94,6 +101,29 @@ def _ensure_sku_free(db: Session, sku: str, exclude_id: int | None = None) -> No
         query = query.where(Product.id != exclude_id)
     if db.scalar(query) is not None:
         raise _duplicate_sku(sku)
+
+
+def _duplicate_barcode(barcode: str) -> DuplicateBarcodeError:
+    return DuplicateBarcodeError(f"Product with barcode '{barcode}' already exists")
+
+
+def _ensure_barcode_free(db: Session, barcode: str | None, exclude_id: int | None = None) -> None:
+    if barcode is None:
+        return
+    query = select(Product.id).where(Product.barcode == barcode)
+    if exclude_id is not None:
+        query = query.where(Product.id != exclude_id)
+    if db.scalar(query) is not None:
+        raise _duplicate_barcode(barcode)
+
+
+def _product_duplicate_error(sku: str, barcode: str | None) -> Callable[[str], ConflictError]:
+    def resolve(message: str) -> ConflictError:
+        if barcode is not None and "products.barcode" in message:
+            return _duplicate_barcode(barcode)
+        return _duplicate_sku(sku)
+
+    return resolve
 
 
 def _ensure_category_exists(db: Session, category_id: int) -> None:
@@ -114,6 +144,7 @@ def list_products(
     *,
     q: str | None = None,
     category_id: int | None = None,
+    barcode: str | None = None,
     status: ProductStatus = "active",
     limit: int | None = None,
     offset: int = 0,
@@ -123,14 +154,21 @@ def list_products(
         query = query.where(Product.is_active.is_(status == "active"))
     if category_id is not None:
         query = query.where(Product.category_id == category_id)
+    if barcode and barcode.strip():
+        # Exact match, e.g. for a scanner. Anything that is not a valid barcode matches nothing.
+        compact = "".join(barcode.split())
+        query = query.where(Product.barcode == compact)
     if q and q.strip():
         term = q.strip()
-        query = query.where(
-            or_(
-                Product.name_key.contains(term.casefold(), autoescape=True),
-                Product.sku.contains(term.upper(), autoescape=True),
-            )
-        )
+        conditions = [
+            Product.name_key.contains(term.casefold(), autoescape=True),
+            Product.sku.contains(term.upper(), autoescape=True),
+        ]
+        # Barcodes are stored without spaces, so "4870 0012" must still find "48700012...".
+        compact = "".join(term.split())
+        if compact.isascii() and compact.isdigit():
+            conditions.append(Product.barcode.contains(compact, autoescape=True))
+        query = query.where(or_(*conditions))
     if limit is not None:
         query = query.limit(limit)
     return list(db.scalars(query.offset(offset)))
@@ -138,10 +176,11 @@ def list_products(
 
 def create_product(db: Session, data: ProductCreate) -> Product:
     _ensure_sku_free(db, data.sku)
+    _ensure_barcode_free(db, data.barcode)
     _ensure_category_exists(db, data.category_id)
     product = Product(**data.model_dump())
     db.add(product)
-    _commit(db, _duplicate_sku(data.sku))
+    _commit(db, _product_duplicate_error(data.sku, data.barcode))
     return product
 
 
@@ -150,11 +189,13 @@ def update_product(db: Session, product_id: int, data: ProductUpdate) -> Product
     changes = data.model_dump(exclude_unset=True)
     if "sku" in changes:
         _ensure_sku_free(db, changes["sku"], exclude_id=product.id)
+    if "barcode" in changes:
+        _ensure_barcode_free(db, changes["barcode"], exclude_id=product.id)
     if "category_id" in changes:
         _ensure_category_exists(db, changes["category_id"])
     for field, value in changes.items():
         setattr(product, field, value)
-    _commit(db, _duplicate_sku(product.sku))
+    _commit(db, _product_duplicate_error(product.sku, product.barcode))
     return product
 
 

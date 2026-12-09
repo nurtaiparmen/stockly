@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_db
-from app.exceptions import DuplicateSkuError, NotFoundError, UnknownCategoryError
+from app.exceptions import DuplicateBarcodeError, DuplicateSkuError, NotFoundError, UnknownCategoryError
 from app.routers.web.forms import FIELD_MESSAGES, ProductForm
 from app.schemas.catalog import MAX_DB_ID, ProductCreate, ProductUpdate
 from app.services import catalog as catalog_service
@@ -20,6 +20,7 @@ ProductPathId = Annotated[int, Path(ge=1, le=MAX_DB_ID)]
 
 SUCCESS_MESSAGES = {"created": "Товар добавлен.", "updated": "Изменения сохранены."}
 DUPLICATE_SKU_MESSAGE = "Товар с таким артикулом уже есть (в том числе среди неактивных)."
+DUPLICATE_BARCODE_MESSAGE = "Товар с таким штрихкодом уже есть (в том числе среди неактивных)."
 
 
 def _product_form(
@@ -27,9 +28,11 @@ def _product_form(
     name: Annotated[str, Form()] = "",
     category_id: Annotated[str, Form()] = "",
     price: Annotated[str, Form()] = "",
+    barcode: Annotated[str, Form()] = "",
+    market_price: Annotated[str, Form()] = "",
     is_active: Annotated[bool, Form()] = False,
 ) -> ProductForm:
-    return ProductForm(sku, name, category_id, price, is_active)
+    return ProductForm(sku, name, category_id, price, barcode, market_price, is_active)
 
 
 def _render_form(
@@ -75,6 +78,9 @@ def _save(
             return _redirect_to_list(request, "updated")
         except DuplicateSkuError:
             errors = {"sku": DUPLICATE_SKU_MESSAGE}
+            code = status.HTTP_409_CONFLICT
+        except DuplicateBarcodeError:
+            errors = {"barcode": DUPLICATE_BARCODE_MESSAGE}
             code = status.HTTP_409_CONFLICT
         except UnknownCategoryError:
             errors = {"category_id": FIELD_MESSAGES["category_id"]}
@@ -140,6 +146,10 @@ def product_edit(
         name=product.name,
         category_id=str(product.category_id),
         price=format_minor(product.price_minor),
+        barcode=product.barcode or "",
+        market_price=(
+            format_minor(product.market_price_minor) if product.market_price_minor is not None else ""
+        ),
         is_active=product.is_active,
     )
     return _render_form(request, db, form, product_id)
