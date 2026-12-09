@@ -2,18 +2,166 @@
 
 {% block title %}Главная{% endblock %}
 
+{# The big lookup bar below replaces the compact one in the navigation bar. #}
+{% block nav_search %}{% endblock %}
+
+{% set stock = data.stock %}
+{% set day = data.today_totals %}
+{% set week = data.period_totals %}
+
+{% macro kpi(card_id, title, value, details, tone="") %}
+<div class="col">
+    <div class="card kpi-card h-100 shadow-sm {% if tone %}kpi-{{ tone }}{% endif %}" id="{{ card_id }}">
+        <div class="card-body">
+            <div class="text-secondary small mb-1">{{ title }}</div>
+            <div class="kpi-value {% if tone == 'danger' %}text-danger{% endif %}">{{ value }}</div>
+            <div class="text-secondary small mt-1">{{ details }}</div>
+        </div>
+    </div>
+</div>
+{% endmacro %}
+
 {% block content %}
-<div class="p-4 p-md-5 bg-white rounded-3 shadow-sm">
-    <h1 class="h3 mb-3">Панель управления</h1>
-    <p class="lead mb-4">
-        Stockly помогает магазину продавать товары с истекающим сроком годности
-        до того, как их придётся списать.
-    </p>
-    <ul class="list-unstyled text-secondary mb-0">
-        <li>• Учёт товаров и партий со сроками годности</li>
-        <li>• Выявление партий с риском остаться непроданными</li>
-        <li>• Понятные рекомендации по скидкам</li>
-        <li>• Учёт продаж, списаний и базовая аналитика</li>
-    </ul>
+<div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+    <h1 class="h3 mb-0">Панель управления</h1>
+    <div class="text-secondary" id="dashboard-date">Сегодня: {{ data.today.strftime('%d.%m.%Y') }}</div>
+</div>
+
+{% if success_message %}
+<div class="alert alert-success" role="alert" id="dashboard-message">{{ success_message }}</div>
+{% endif %}
+
+<form class="row g-2 mb-4" method="get" action="{{ url_for('product_lookup') }}" id="lookup-form">
+    <div class="col-md-9 col-lg-10">
+        <input class="form-control form-control-lg" type="search" name="code" autofocus autocomplete="off"
+               placeholder="Сканируйте штрихкод или введите артикул / название товара"
+               aria-label="Быстрый поиск по штрихкоду, артикулу или названию">
+    </div>
+    <div class="col-md-3 col-lg-2 d-grid">
+        <button class="btn btn-success btn-lg" type="submit">Найти</button>
+    </div>
+    <div class="form-text">
+        Точный штрихкод или артикул открывает карточку товара, остальное — список найденных товаров.
+    </div>
+</form>
+
+<div class="row row-cols-1 row-cols-sm-2 row-cols-xl-3 g-3 mb-4" id="kpi-cards">
+    {{ kpi("kpi-active-skus", "Активных товаров (SKU)", data.active_skus, "в каталоге") }}
+    {{ kpi("kpi-red-batches", "Партии в красной зоне", stock.red_alert_batches,
+           "просрочено: " ~ stock.expired_batches ~ " · критично (до 3 дней): " ~ stock.critical_batches,
+           "danger" if stock.red_alert_batches else "") }}
+    {{ kpi("kpi-stock-value", "Стоимость остатков (по себестоимости)", format_price(stock.total_value_minor) ~ " ₸",
+           stock.total_units ~ " шт. на складе") }}
+    {{ kpi("kpi-expired-loss", "Потенциальный убыток по просрочке", format_price(stock.expired_loss_minor) ~ " ₸",
+           stock.expired_units ~ " шт. просрочено — спишите, продавать нельзя",
+           "danger" if stock.expired_loss_minor else "") }}
+    {{ kpi("kpi-sales", "Продажи за " ~ data.period_days ~ " дн.", format_price(week.revenue_minor) ~ " ₸",
+           week.sales_units ~ " шт. · прибыль " ~ format_price(week.profit_minor) ~ " ₸ · сегодня: "
+           ~ format_price(day.revenue_minor) ~ " ₸") }}
+    {{ kpi("kpi-write-offs", "Списания за " ~ data.period_days ~ " дн.", format_price(week.write_off_loss_minor) ~ " ₸",
+           week.write_off_units ~ " шт. по себестоимости · сегодня: " ~ format_price(day.write_off_loss_minor) ~ " ₸") }}
+</div>
+
+<section class="bg-white rounded-3 shadow-sm p-3 p-md-4 mb-4" id="attention">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h2 class="h5 mb-0">Требует внимания
+            {% if data.attention_total %}<span class="badge text-bg-danger ms-1">{{ data.attention_total }}</span>{% endif %}
+        </h2>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-sm btn-outline-secondary"
+               href="{{ url_for('batch_list').include_query_params(status_filter='alert') }}">Все партии в красной зоне</a>
+            {% if stock.expired_batches %}
+            <form method="post" action="{{ url_for('movement_write_off_expired') }}" id="write-off-all-form"
+                  onsubmit="return confirm('Списать всю просрочку ({{ stock.expired_batches }} парт.)? Это действие нельзя отменить.');">
+                <button class="btn btn-sm btn-danger" type="submit">Списать всю просрочку ({{ stock.expired_batches }})</button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if data.attention %}
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0" id="attention-table">
+            <thead>
+            <tr>
+                <th scope="col">Товар</th>
+                <th scope="col">Что не так</th>
+                <th scope="col">Цена и рекомендация</th>
+                <th scope="col" class="text-end">Под угрозой (по себестоимости)</th>
+                <th scope="col"><span class="visually-hidden">Действия</span></th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for item in data.attention %}
+            <tr class="{% if item.level == 'expired' %}table-danger{% endif %}" data-product-id="{{ item.product_id }}">
+                <td>
+                    <a class="fw-semibold" href="{{ url_for('product_card', product_id=item.product_id) }}">{{ item.name }}</a>
+                    <div class="small text-secondary"><code>{{ item.sku }}</code>
+                        {% if not item.is_active %}<span class="badge text-bg-secondary">Неактивен</span>{% endif %}
+                    </div>
+                </td>
+                <td>
+                    {% if item.expired_units %}
+                    <div><span class="badge text-bg-danger">Просрочено</span>
+                        {{ item.expired_units }} шт. (партий: {{ item.expired_batches }}) — {{ format_price(item.expired_loss_minor) }} ₸</div>
+                    {% endif %}
+                    {% if item.critical_units %}
+                    <div><span class="badge text-bg-warning">Критично</span>
+                        {{ item.critical_units }} шт. до {{ item.nearest_expiration_date.strftime('%d.%m.%Y') }}
+                        ({% if item.days_left == 0 %}истекает сегодня{% else %}осталось {{ item.days_left }} дн.{% endif %})</div>
+                    {% endif %}
+                </td>
+                <td class="small">
+                    <div class="text-nowrap">Сейчас: {{ format_price(item.current_price_minor) }} ₸</div>
+                    {% if item.suggested_price_minor is not none %}
+                    <div class="fw-semibold text-nowrap">Рекомендуем: {{ format_price(item.suggested_price_minor) }} ₸
+                        (−{{ format_bp(item.suggested_discount_bp) }} %)</div>
+                    {% elif item.critical_units %}
+                    <div class="text-secondary">{{ item.pricing_headline }}</div>
+                    {% else %}
+                    <div class="text-secondary">—</div>
+                    {% endif %}
+                </td>
+                <td class="text-end text-nowrap">{{ format_price(item.at_risk_minor) }} ₸</td>
+                <td class="text-end">
+                    <div class="d-flex flex-wrap justify-content-end gap-1">
+                        <a class="btn btn-sm btn-outline-success"
+                           href="{{ url_for('product_card', product_id=item.product_id) }}">Карточка</a>
+                        {% if item.suggested_price_minor is not none %}
+                        <form method="post" action="{{ url_for('product_apply_price', product_id=item.product_id) }}">
+                            <input type="hidden" name="suggested_price" value="{{ item.suggested_price_minor }}">
+                            <button class="btn btn-sm btn-success" type="submit">Применить цену</button>
+                        </form>
+                        {% endif %}
+                        {% if item.expired_units %}
+                        <form method="post" action="{{ url_for('dashboard_write_off_expired', product_id=item.product_id) }}"
+                              onsubmit="return confirm('Списать просрочку по этому товару ({{ item.expired_units }} шт.)? Это действие нельзя отменить.');">
+                            <button class="btn btn-sm btn-danger" type="submit">Списать просрочку</button>
+                        </form>
+                        {% endif %}
+                    </div>
+                </td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if data.attention_total > data.attention|length %}
+    <div class="small text-secondary mt-2" id="attention-more">
+        Показано {{ data.attention|length }} из {{ data.attention_total }}. Остальные — в
+        <a href="{{ url_for('batch_list').include_query_params(status_filter='alert') }}">списке партий</a>.
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="alert alert-success mb-0" id="attention-empty">
+        Всё в порядке: просроченного товара и партий с критическим сроком нет.
+    </div>
+    {% endif %}
+</section>
+
+<div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-success" href="{{ url_for('batch_new') }}">Принять партию</a>
+    <a class="btn btn-outline-success" href="{{ url_for('movement_list') }}">Продажи и списания</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('product_new') }}">Добавить товар</a>
 </div>
 {% endblock %}

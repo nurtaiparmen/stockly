@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
 </head>
 <body class="bg-body-tertiary d-flex flex-column min-vh-100">
-<nav class="navbar navbar-expand-lg bg-success" data-bs-theme="dark">
+<nav class="navbar navbar-expand-lg bg-success" data-bs-theme="dark" id="main-navbar">
     <div class="container">
         <a class="navbar-brand fw-semibold" href="{{ url_for('dashboard') }}">Stockly</a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav"
@@ -19,21 +19,35 @@
             <ul class="navbar-nav me-auto">
                 <li class="nav-item">
                     <a class="nav-link {% if active_page == 'dashboard' %}active{% endif %}"
+                       {% if active_page == 'dashboard' %}aria-current="page"{% endif %}
                        href="{{ url_for('dashboard') }}">Главная</a>
                 </li>
                 <li class="nav-item">
                     <a class="nav-link {% if active_page == 'products' %}active{% endif %}"
+                       {% if active_page == 'products' %}aria-current="page"{% endif %}
                        href="{{ url_for('product_list') }}">Товары</a>
                 </li>
                 <li class="nav-item">
                     <a class="nav-link {% if active_page == 'batches' %}active{% endif %}"
+                       {% if active_page == 'batches' %}aria-current="page"{% endif %}
                        href="{{ url_for('batch_list') }}">Партии</a>
                 </li>
                 <li class="nav-item">
                     <a class="nav-link {% if active_page == 'movements' %}active{% endif %}"
+                       {% if active_page == 'movements' %}aria-current="page"{% endif %}
                        href="{{ url_for('movement_list') }}">Продажи и списания</a>
                 </li>
             </ul>
+            {# Quick lookup on every page; the dashboard and the product list have their own big bar. #}
+            {% block nav_search %}
+            <form class="d-flex mt-2 mt-lg-0" role="search" method="get" action="{{ url_for('product_lookup') }}"
+                  id="nav-lookup-form">
+                <input class="form-control form-control-sm me-2" type="search" name="code" autocomplete="off"
+                       placeholder="Штрихкод, артикул или название"
+                       aria-label="Быстрый поиск по штрихкоду, артикулу или названию">
+                <button class="btn btn-sm btn-light" type="submit">Найти</button>
+            </form>
+            {% endblock %}
         </div>
     </div>
 </nav>

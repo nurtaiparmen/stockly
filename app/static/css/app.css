@@ -3,3 +3,19 @@
 .navbar-brand {
     letter-spacing: 0.02em;
 }
+
+/* Dashboard KPI cards */
+.kpi-card {
+    border: 0;
+    border-left: 4px solid var(--bs-success);
+}
+
+.kpi-card.kpi-danger {
+    border-left-color: var(--bs-danger);
+}
+
+.kpi-value {
+    font-size: 1.6rem;
+    font-weight: 600;
+    line-height: 1.2;
+}

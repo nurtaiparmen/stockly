@@ -4,30 +4,97 @@ Stockly (formerly FreshPrice) is an MVP for grocery stores. It helps them cut lo
 
 **Stack:** Python 3.12+, FastAPI, SQLAlchemy 2.0, SQLite, Pydantic, Jinja2, Bootstrap 5 (vendored locally), pytest, httpx.
 
-## Setup (Windows, PowerShell)
+## Quick start
+
+Requires Python 3.12 or newer.
+
+### Windows (PowerShell)
 
 ```powershell
+cd C:\Users\<you>\PycharmProjects\freshprice
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-```
-
-## Run
-
-```powershell
 uvicorn app.main:app --reload
 ```
 
-- Web UI: http://127.0.0.1:8000/
-- Products: http://127.0.0.1:8000/products
+- If PowerShell refuses to run `Activate.ps1` ("running scripts is disabled"), allow it for this window only:
+  `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`, then activate again.
+- You can skip activation and call the venv's Python directly:
+  `.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload`.
+- Stop the server with `Ctrl+C`.
+
+### macOS / Linux (venv)
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+### Pages
+
+- Dashboard: http://127.0.0.1:8000/ (quick lookup, KPIs, "Требует внимания")
+- Products: http://127.0.0.1:8000/products (a product card is `/products/{id}`)
 - Batches: http://127.0.0.1:8000/batches (receive a batch: `/batches/new`)
 - Sales and write-offs: http://127.0.0.1:8000/movements
 - API docs: http://127.0.0.1:8000/docs
 - Health check: http://127.0.0.1:8000/api/v1/health
 
 The SQLite database file `freshprice.db` is created in the project root on first start.
-To use a different file, set `FRESHPRICE_DATABASE_URL`, for example `sqlite:///./dev.db`.
+To use a different file, set `FRESHPRICE_DATABASE_URL`, for example `sqlite:///./dev.db`
+(PowerShell: `$env:FRESHPRICE_DATABASE_URL = "sqlite:///./dev.db"`, set it in the same window before `uvicorn`).
 The database file name and the `FRESHPRICE_*` environment variables keep their old names for now, so existing local data keeps working.
+
+## Demo data
+
+`python -m app.seed` fills the database with a realistic small grocery store, so a store owner sees a living catalog right away:
+
+- 35 products in 5 departments (dairy, bread and bakery, beverages, snacks, pantry staples) with valid EAN-13 barcodes, prices, market (competitor) prices and purchase costs. A few prices are set on purpose to trigger every pricing suggestion (discount, match the market, raise to cost).
+- About 50 FEFO batches in every state: healthy, warning (4-7 days), critical (0-3 days, one product expires today) and already expired with stock still on the shelf.
+- Two weeks of simulated history: roughly 430 sales (strict FEFO, never from expired stock) and a handful of write-offs (expired, damaged, other), so the dashboard shows sales and write-off totals immediately.
+
+The expiry dates are relative to the day you load the data, so reload it on the morning of a demo.
+
+```powershell
+# Use a separate file so the demo never mixes with real data (recommended).
+$env:FRESHPRICE_DATABASE_URL = "sqlite:///./demo.db"
+
+python -m app.seed                   # add the demo; running it again changes nothing
+python -m app.seed --reset           # remove the demo products and add them again with fresh dates
+python -m app.seed --reset-all --yes # erase EVERYTHING in this database, then add the demo
+python -m app.seed --today 2026-12-24   # pretend today is another date
+
+uvicorn app.main:app --reload        # same window, so it uses the same demo.db
+```
+
+You can also pass the file directly instead of the environment variable: `python -m app.seed --database-url sqlite:///./demo.db`.
+To go back to your real data, close the window or run `Remove-Item Env:FRESHPRICE_DATABASE_URL`.
+
+How it stays safe:
+
+- Every demo product has a SKU starting with `DEMO-`. `--reset` deletes only those products together with their batches and movements. Your own products, batches and sales are never touched.
+- If the database already contains products that are not demo data, the script refuses to add the demo and tells you why. Use a separate file, `--reset-all --yes` to start clean, or `--force` to mix them on purpose.
+- Re-running without `--reset` is a no-op: demo products that exist are skipped as a whole, so edits you made to them are kept.
+- Categories are shared. An existing category with the same name is reused (with its own discount limit) and is never deleted.
+- `--reset-all` is the only command that erases everything, and it does nothing without `--yes`.
+- The tests never use these files: every test runs against its own in-memory database.
+
+### 2-minute demo for a pilot store
+
+Load the demo first (`python -m app.seed --reset`), start the server and open http://127.0.0.1:8000/. Say the goal in one line: *"Stockly shows what will expire, what to discount and what to write off, in the order that costs you the most."*
+
+| Time | Where | What to show |
+|---|---|---|
+| 0:00 | Dashboard `/` | The KPI cards: batches in the red zone, the stock value, the potential loss on expired goods, a week of sales and write-offs. "This is your morning, on one screen." |
+| 0:25 | "Требует внимания" | The top rows are sorted by money at risk: expired stock first, then what expires within 3 days. Press **Списать просрочку** on an expired product (confirm): the loss is booked at cost and the row disappears. |
+| 0:50 | Product card from the list | Open "Булочка с маком" or "Сметана 20 %" (expires today). Show the suggestion with its plain-language explanation: the discount by days left, never below cost, capped by the category limit, and what you lose if it does not sell. Press the **Применить … ₸** button to put the suggested price on the shelf (the dashboard row has the same action as **Применить цену**). |
+| 1:15 | Lookup bar | Type or scan the barcode `4870100000011` (milk): the card opens at once. A name such as `кефир` opens the filtered list; a compact version of the bar sits in the top menu on the other pages. |
+| 1:35 | Batches `/batches` | All batches in FEFO order (earliest expiry first), red for expired and critical. Open "Принять партию" to show how a delivery is entered. |
+| 1:50 | Sales and write-offs `/movements` | Sell a unit: it comes from the batch that expires first. Expired stock cannot be sold. Go back to the dashboard: the numbers have moved. |
+
+Other good examples: `Творог 5 %` (price above the market, suggestion to match it), `Масло подсолнечное 1 л` (price below cost, suggestion to raise it), `Батон нарезной` (expired yesterday, with a critical batch behind it).
 
 ## Catalog API
 
@@ -80,11 +147,19 @@ Categories have no web page yet: create them through http://127.0.0.1:8000/docs.
 
 ## Test
 
+Run the tests from the project root with the venv activated (see Quick start).
+
 ```powershell
-pytest
+pytest                                  # everything
+pytest -q                               # shorter output
+pytest tests/test_dashboard_service.py  # one file
+pytest -k seed                          # tests whose name contains "seed"
+python -m pytest                        # same thing, if `pytest` is not found in your PATH
 ```
 
-Each test runs against its own in-memory SQLite database, with "today" fixed to a known date.
+Without activating the venv in PowerShell: `.\.venv\Scripts\python.exe -m pytest`.
+
+Each test runs against its own in-memory SQLite database, with "today" fixed to 2026-12-01, so the suite never touches `freshprice.db` or `demo.db`. The full suite takes a minute or two (the demo seed is simulated day by day, which is the slowest part).
 
 ## Project layout
 
@@ -92,12 +167,13 @@ Each test runs against its own in-memory SQLite database, with "today" fixed to 
 app/
   main.py          application factory, routers, error handling
   config.py        settings (env-driven dataclass)
+  seed.py          demo data and reset: python -m app.seed
   database.py      engine, sessions, Base, SQLite foreign keys
   dependencies.py  get_db, get_today
   exceptions.py    domain errors -> HTTP status codes
   models/          SQLAlchemy ORM models (catalog, inventory batches, stock movements)
   schemas/         Pydantic models
-  services/        all business logic
+  services/        all business logic (dashboard.py: KPIs and the attention list)
   routers/api/     JSON API under /api/v1
   routers/web/     HTML pages (Jinja2, Russian UI)
   templates/       Jinja2 templates

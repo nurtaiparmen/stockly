@@ -255,18 +255,25 @@ def record_write_off(
     return _to_view(movement, batch.product, batch)
 
 
-def write_off_all_expired(db: Session, today: date | None = None) -> ExpiredWriteOffResult:
-    """Write off the whole remaining stock of every expired batch in one transaction."""
+def write_off_all_expired(
+    db: Session, today: date | None = None, product_id: int | None = None
+) -> ExpiredWriteOffResult:
+    """Write off the whole remaining stock of every expired batch in one transaction.
+
+    With `product_id`, only that product's expired batches are written off (a product that
+    does not exist or has nothing expired simply yields an empty result).
+    """
     today = _resolve_today(today)
     try:
-        expired = list(
-            db.scalars(
-                select(Batch)
-                .options(joinedload(Batch.product))
-                .where(Batch.expiration_date < today, Batch.quantity_on_hand > 0)
-                .order_by(Batch.expiration_date, Batch.received_date, Batch.id)
-            )
+        query = (
+            select(Batch)
+            .options(joinedload(Batch.product))
+            .where(Batch.expiration_date < today, Batch.quantity_on_hand > 0)
+            .order_by(Batch.expiration_date, Batch.received_date, Batch.id)
         )
+        if product_id is not None:
+            query = query.where(Batch.product_id == product_id)
+        expired = list(db.scalars(query))
         movements: list[tuple[StockMovement, Batch]] = []
         for batch in expired:
             quantity = batch.quantity_on_hand

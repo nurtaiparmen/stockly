@@ -1,0 +1,458 @@
+"""Realistic grocery demo data for Stockly, and a safe CLI to load or rebuild it.
+
+    python -m app.seed                     add the demo catalog (does nothing if it is already there)
+    python -m app.seed --reset             remove the demo rows, then add them again with fresh dates
+    python -m app.seed --reset-all --yes   erase EVERYTHING in the database, then add the demo data
+
+Use `--database-url sqlite:///./demo.db` (or FRESHPRICE_DATABASE_URL) to keep the demo in its own file.
+
+How it stays safe:
+- Every demo product has a SKU starting with `DEMO-`. `--reset` deletes only those products with
+  their batches and movements; your own products are never touched.
+- By default the script refuses to add demo data to a database that already holds non-demo
+  products (pass `--force` to mix them anyway).
+- Categories are shared: an existing category with the same name is reused and never deleted.
+- Re-running without `--reset` is a no-op: a demo product that already exists is skipped whole.
+- Dates are relative to `--today` (default: the real date), so run `--reset` before each demo day
+  to keep the expiry statuses fresh.
+
+The history is simulated day by day with the real services (receiving, strict FEFO sales,
+write-offs), so every stock level, movement and cost in the demo is consistent.
+"""
+
+import argparse
+import random
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from sqlalchemy import delete, event, func, select
+from sqlalchemy.orm import Session
+
+from app.config import Settings
+from app.database import create_db_engine, create_session_factory, init_db
+from app.exceptions import DuplicateBarcodeError
+from app.models import Batch, Category, Product, StockMovement
+from app.schemas.catalog import CategoryCreate, ProductCreate
+from app.schemas.inventory import BatchCreate
+from app.services import catalog as catalog_service
+from app.services import inventory as inventory_service
+from app.services import movements as movement_service
+
+DEMO_SKU_PREFIX = "DEMO-"
+HALF_DAY_FACTOR = 0.5  # today's sales are counted for half a trading day
+
+
+# --- Barcodes ---
+
+
+def ean13_check_digit(body: str) -> int:
+    """Check digit for the first 12 digits of an EAN-13 (weights 1, 3, 1, 3, ...)."""
+    if len(body) != 12 or not body.isdigit():
+        raise ValueError("an EAN-13 body is exactly 12 digits")
+    total = sum(int(digit) * (3 if index % 2 else 1) for index, digit in enumerate(body))
+    return (10 - total % 10) % 10
+
+
+def make_ean13(body: str) -> str:
+    return body + str(ean13_check_digit(body))
+
+
+def is_valid_ean13(code: str) -> bool:
+    return len(code) == 13 and code.isascii() and code.isdigit() and ean13_check_digit(code[:12]) == int(code[12])
+
+
+# --- The demo catalog ---
+
+
+@dataclass(frozen=True)
+class DemoBatch:
+    received_days_ago: int
+    days_left: int  # as of the seed date: negative = already expired
+    quantity: int  # received
+
+    def __post_init__(self) -> None:
+        if self.received_days_ago < 0 or self.days_left < -self.received_days_ago:
+            raise ValueError("a batch cannot expire before it was received")
+
+
+@dataclass(frozen=True)
+class DemoWriteOff:
+    days_ago: int
+    batch_index: int  # position in the product's `batches`
+    quantity: int | None  # None = everything left in the batch at that time
+    reason: str  # expired / damaged / other
+
+
+@dataclass(frozen=True)
+class DemoProduct:
+    category: str
+    name: str
+    price: int  # whole tenge
+    market_price: int | None
+    cost: int  # whole tenge, per unit
+    daily_sales: int  # typical units sold per day
+    batches: tuple[DemoBatch, ...]
+    write_offs: tuple[DemoWriteOff, ...] = ()
+
+
+DEMO_CATEGORIES: dict[str, int] = {  # name -> max discount, %
+    "Молочные продукты": 50,
+    "Хлеб и выпечка": 60,
+    "Напитки": 30,
+    "Снеки": 30,
+    "Бакалея": 20,
+}
+
+_B = DemoBatch
+_W = DemoWriteOff
+
+DEMO_PRODUCTS: tuple[DemoProduct, ...] = (
+    # --- Dairy ---
+    DemoProduct("Молочные продукты", "Молоко пастеризованное 3,2 % 1 л", 520, 540, 390, 8,
+                (_B(12, -2, 110), _B(4, 3, 60), _B(1, 9, 80))),
+    DemoProduct("Молочные продукты", "Молоко 2,5 % 900 мл", 470, 480, 340, 4,
+                (_B(8, 6, 50), _B(2, 12, 40))),
+    DemoProduct("Молочные продукты", "Кефир 2,5 % 900 мл", 480, 470, 350, 5,
+                (_B(7, 1, 55), _B(1, 10, 40))),
+    DemoProduct("Молочные продукты", "Йогурт питьевой клубничный 450 г", 390, 420, 280, 3,
+                (_B(10, 5, 40), _B(3, 14, 30))),
+    DemoProduct("Молочные продукты", "Сметана 20 % 400 г", 650, 690, 480, 2,
+                (_B(14, -8, 20), _B(6, 0, 24)), (_W(6, 0, None, "expired"),)),
+    DemoProduct("Молочные продукты", "Творог 5 % 200 г", 590, 540, 430, 3,
+                (_B(14, -7, 30), _B(3, 9, 30)), (_W(5, 0, None, "expired"),)),
+    DemoProduct("Молочные продукты", "Сыр «Голландский» 200 г", 1850, 1900, 1400, 2,
+                (_B(14, 25, 40),)),
+    DemoProduct("Молочные продукты", "Масло сливочное 82,5 % 180 г", 1650, 1600, 1250, 2,
+                (_B(14, 40, 40),)),
+    # --- Bread and bakery ---
+    DemoProduct("Хлеб и выпечка", "Хлеб пшеничный формовой 500 г", 160, 170, 135, 25,
+                (_B(3, 1, 100), _B(0, 4, 120))),
+    DemoProduct("Хлеб и выпечка", "Батон нарезной 400 г", 190, 200, 130, 18,
+                (_B(4, -1, 100), _B(1, 3, 90))),
+    DemoProduct("Хлеб и выпечка", "Хлеб «Бородинский» 400 г", 230, 230, 150, 8,
+                (_B(3, 3, 40), _B(0, 5, 40))),
+    DemoProduct("Хлеб и выпечка", "Лаваш тонкий, 3 шт.", 280, 300, 190, 6,
+                (_B(5, 7, 50),)),
+    DemoProduct("Хлеб и выпечка", "Булочка с маком 100 г", 140, 150, 90, 15,
+                (_B(2, 0, 60),)),
+    DemoProduct("Хлеб и выпечка", "Баурсаки домашние 300 г", 450, None, 300, 4,
+                (_B(3, 2, 40), _B(0, 6, 30))),
+    # --- Beverages ---
+    DemoProduct("Напитки", "Вода питьевая негазированная 1,5 л", 220, 230, 140, 20,
+                (_B(14, 180, 400),), (_W(3, 0, 3, "damaged"),)),
+    DemoProduct("Напитки", "Вода газированная 1,5 л", 240, 250, 150, 12,
+                (_B(14, 120, 260),), (_W(4, 0, 2, "damaged"),)),
+    DemoProduct("Напитки", "Сок яблочный 1 л", 690, 720, 480, 6,
+                (_B(12, 6, 120), _B(3, 90, 60))),
+    DemoProduct("Напитки", "Чай холодный «Лимон» 1 л", 560, 590, 380, 5,
+                (_B(14, 60, 100),)),
+    DemoProduct("Напитки", "Лимонад «Дюшес» 1,5 л", 470, 480, 310, 7,
+                (_B(14, -3, 100), _B(2, 120, 120))),
+    DemoProduct("Напитки", "Квас хлебный 1,5 л", 420, None, 270, 5,
+                (_B(10, 2, 80),)),
+    DemoProduct("Напитки", "Энергетический напиток 450 мл", 690, 700, 480, 4,
+                (_B(14, 200, 120),)),
+    # --- Snacks ---
+    DemoProduct("Снеки", "Чипсы картофельные сметана и зелень 90 г", 750, 790, 520, 10,
+                (_B(14, 90, 200), _B(3, 120, 150))),
+    DemoProduct("Снеки", "Сухарики ржаные со вкусом бекона 100 г", 390, 400, 250, 8,
+                (_B(14, 5, 150),)),
+    DemoProduct("Снеки", "Печенье овсяное 250 г", 520, 540, 340, 4,
+                (_B(14, 20, 100),), (_W(6, 0, 5, "other"),)),
+    DemoProduct("Снеки", "Шоколад молочный 90 г", 780, 800, 540, 9,
+                (_B(14, 150, 180),)),
+    DemoProduct("Снеки", "Арахис солёный 150 г", 620, None, 420, 3,
+                (_B(14, 2, 60),)),
+    DemoProduct("Снеки", "Вафли с орехом 200 г", 480, 500, 320, 4,
+                (_B(14, -5, 60), _B(2, 60, 60))),
+    # --- Pantry staples ---
+    DemoProduct("Бакалея", "Крупа гречневая 800 г", 690, 700, 470, 9,
+                (_B(14, 300, 200),)),
+    DemoProduct("Бакалея", "Рис длиннозёрный 900 г", 780, 800, 540, 7,
+                (_B(14, 250, 150),)),
+    DemoProduct("Бакалея", "Макароны спагетти 400 г", 360, 370, 230, 10,
+                (_B(14, 400, 180),)),
+    DemoProduct("Бакалея", "Сахар-песок 1 кг", 560, 580, 400, 12,
+                (_B(14, 500, 220),)),
+    # Price below cost on purpose: the assistant suggests raising it.
+    DemoProduct("Бакалея", "Масло подсолнечное 1 л", 1100, 1200, 1180, 6,
+                (_B(14, 180, 120),)),
+    DemoProduct("Бакалея", "Мука пшеничная высший сорт 2 кг", 720, 740, 520, 5,
+                (_B(14, 6, 100),)),
+    DemoProduct("Бакалея", "Чай чёрный в пакетиках, 100 шт.", 1350, 1400, 950, 3,
+                (_B(14, 300, 70),)),
+    DemoProduct("Бакалея", "Соль поваренная 1 кг", 160, 170, 100, 6,
+                (_B(14, 700, 100),)),
+)
+
+_CATEGORY_CODES = {"Молочные продукты": "DAIRY", "Хлеб и выпечка": "BREAD", "Напитки": "DRINK", "Снеки": "SNACK", "Бакалея": "PANTRY"}
+_CATEGORY_BARCODE_INDEX = {name: index for index, name in enumerate(DEMO_CATEGORIES, start=1)}
+BARCODE_PREFIX = "487"  # Kazakhstan
+
+
+def demo_identifiers(product: DemoProduct, ordinal: int) -> tuple[str, str]:
+    """(SKU, EAN-13) of the `ordinal`-th (1-based) demo product of its category."""
+    sku = f"{DEMO_SKU_PREFIX}{_CATEGORY_CODES[product.category]}-{ordinal:03d}"
+    body = f"{BARCODE_PREFIX}{_CATEGORY_BARCODE_INDEX[product.category]:02d}{ordinal:07d}"
+    return sku, make_ean13(body)
+
+
+def numbered_catalog() -> list[tuple[DemoProduct, str, str]]:
+    counters: dict[str, int] = {}
+    numbered = []
+    for product in DEMO_PRODUCTS:
+        counters[product.category] = counters.get(product.category, 0) + 1
+        sku, barcode = demo_identifiers(product, counters[product.category])
+        numbered.append((product, sku, barcode))
+    return numbered
+
+
+# --- Seeding ---
+
+
+@dataclass(frozen=True)
+class SeedReport:
+    categories_created: int
+    products_created: int
+    products_skipped: int
+    batches_created: int
+    sales_recorded: int
+    write_offs_recorded: int
+
+
+@dataclass(frozen=True)
+class ResetReport:
+    products_deleted: int
+    batches_deleted: int
+    movements_deleted: int
+
+
+def _get_or_create_category(db: Session, name: str, max_discount_percent: int) -> tuple[Category, bool]:
+    existing = db.scalar(select(Category).where(Category.name_key == name.casefold()))
+    if existing is not None:
+        return existing, False
+    return catalog_service.create_category(db, CategoryCreate(name=name, max_discount_percent=max_discount_percent)), True
+
+
+def has_non_demo_products(db: Session) -> bool:
+    return db.scalar(select(func.count(Product.id)).where(~Product.sku.like(f"{DEMO_SKU_PREFIX}%"))) > 0
+
+
+def _daily_quantity(rng: random.Random, daily_sales: int, days_ago: int) -> int:
+    quantity = daily_sales * rng.uniform(0.6, 1.4)
+    if days_ago == 0:
+        quantity *= HALF_DAY_FACTOR
+    return round(quantity)
+
+
+def seed_demo(db: Session, today: date) -> SeedReport:
+    """Add the demo catalog with a simulated history ending on `today`.
+
+    A demo product that already exists is skipped completely (its batches and movements are
+    left as they are), so running this twice changes nothing the second time.
+    """
+    categories_created = 0
+    categories: dict[str, Category] = {}
+    for name, max_discount in DEMO_CATEGORIES.items():
+        categories[name], created = _get_or_create_category(db, name, max_discount)
+        categories_created += int(created)
+
+    existing_skus = set(db.scalars(select(Product.sku).where(Product.sku.like(f"{DEMO_SKU_PREFIX}%"))))
+    products: list[tuple[DemoProduct, int]] = []  # created now: (spec, product id)
+    skipped = 0
+    for spec, sku, barcode in numbered_catalog():
+        if sku in existing_skus:
+            skipped += 1
+            continue
+        data = dict(
+            sku=sku,
+            name=spec.name,
+            category_id=categories[spec.category].id,
+            price_minor=spec.price * 100,
+            market_price_minor=None if spec.market_price is None else spec.market_price * 100,
+        )
+        try:
+            product = catalog_service.create_product(db, ProductCreate(barcode=barcode, **data))
+        except DuplicateBarcodeError:
+            # A real product already owns this barcode: keep the demo product without one.
+            product = catalog_service.create_product(db, ProductCreate(**data))
+        products.append((spec, product.id))
+
+    batch_ids: dict[int, list[int | None]] = {product_id: [None] * len(spec.batches) for spec, product_id in products}
+    # Seeded by the product name, so the same catalog always gets the same history.
+    rngs = {product_id: random.Random(spec.name) for spec, product_id in products}
+    batches_created = sales_recorded = write_offs_recorded = 0
+    oldest = max((batch.received_days_ago for spec, _ in products for batch in spec.batches), default=0)
+
+    for days_ago in range(oldest, -1, -1):  # oldest day first
+        day = today - timedelta(days=days_ago)
+        for spec, product_id in products:
+            # 1. Deliveries of the day.
+            for index, batch in enumerate(spec.batches):
+                if batch.received_days_ago != days_ago:
+                    continue
+                received = inventory_service.receive_batch(
+                    db,
+                    BatchCreate(
+                        product_id=product_id,
+                        batch_code=f"L{day:%y%m%d}",
+                        received_date=day,
+                        expiration_date=today + timedelta(days=batch.days_left),
+                        quantity_received=batch.quantity,
+                        unit_cost_minor=spec.cost * 100,
+                    ),
+                    today=day,
+                )
+                batch_ids[product_id][index] = received.id
+                batches_created += 1
+            # 2. Sales of the day, strict FEFO as of that day, never more than is on the shelf.
+            quantity = min(
+                _daily_quantity(rngs[product_id], spec.daily_sales, days_ago),
+                movement_service.sellable_quantity(db, product_id, day),
+            )
+            if quantity > 0:
+                movement_service.record_sale(db, product_id, quantity, today=day)
+                sales_recorded += 1
+            # 3. Write-offs of the day.
+            for write_off in spec.write_offs:
+                batch_id = batch_ids[product_id][write_off.batch_index]
+                if write_off.days_ago != days_ago or batch_id is None:
+                    continue
+                if db.get(Batch, batch_id).quantity_on_hand == 0:
+                    continue
+                movement_service.record_write_off(
+                    db, batch_id, quantity=write_off.quantity, reason=write_off.reason, today=day
+                )
+                write_offs_recorded += 1
+
+    return SeedReport(
+        categories_created=categories_created,
+        products_created=len(products),
+        products_skipped=skipped,
+        batches_created=batches_created,
+        sales_recorded=sales_recorded,
+        write_offs_recorded=write_offs_recorded,
+    )
+
+
+# --- Reset ---
+
+
+def reset_demo(db: Session) -> ResetReport:
+    """Delete the demo products with their batches and movements, in one transaction.
+
+    Other products and all categories are left alone.
+    """
+    demo_products = select(Product.id).where(Product.sku.like(f"{DEMO_SKU_PREFIX}%"))
+    try:
+        movements = db.execute(delete(StockMovement).where(StockMovement.product_id.in_(demo_products))).rowcount
+        batches = db.execute(delete(Batch).where(Batch.product_id.in_(demo_products))).rowcount
+        products = db.execute(delete(Product).where(Product.id.in_(demo_products))).rowcount
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return ResetReport(products_deleted=products, batches_deleted=batches, movements_deleted=movements)
+
+
+def reset_all(db: Session) -> ResetReport:
+    """Erase every movement, batch, product and category (the tables stay), in one transaction."""
+    try:
+        movements = db.execute(delete(StockMovement)).rowcount
+        batches = db.execute(delete(Batch)).rowcount
+        products = db.execute(delete(Product)).rowcount
+        db.execute(delete(Category))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return ResetReport(products_deleted=products, batches_deleted=batches, movements_deleted=movements)
+
+
+# --- Command line ---
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m app.seed",
+        description="Load realistic grocery demo data into the Stockly database.",
+    )
+    parser.add_argument(
+        "--reset", action="store_true", help="remove the demo products (SKU DEMO-*) first, then add them again"
+    )
+    parser.add_argument(
+        "--reset-all", action="store_true", help="erase ALL data in the database first (needs --yes), then add the demo"
+    )
+    parser.add_argument("--yes", action="store_true", help="confirm --reset-all")
+    parser.add_argument(
+        "--force", action="store_true", help="add demo data even if the database already has non-demo products"
+    )
+    parser.add_argument(
+        "--database-url",
+        help="SQLite URL, default: FRESHPRICE_DATABASE_URL or the project's freshprice.db",
+    )
+    parser.add_argument("--today", help="seed date as YYYY-MM-DD (default: today)")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        today = date.fromisoformat(args.today) if args.today else date.today()
+    except ValueError:
+        parser.error("--today must be a date like 2026-12-24")
+    if args.reset_all and not args.yes:
+        print("Refusing to erase the whole database without --yes.")
+        return 2
+
+    database_url = args.database_url or Settings.from_env().database_url
+    try:
+        engine = create_db_engine(database_url)
+    except ValueError as error:
+        print(f"Error: {error}")
+        return 2
+    # The history is hundreds of small transactions; skipping fsync makes loading a demo file take
+    # seconds instead of minutes. Only an operating-system crash mid-load could hurt it (just reload).
+    event.listen(engine, "connect", lambda connection, _record: connection.execute("PRAGMA synchronous=OFF"))
+    session = create_session_factory(engine)()
+    try:
+        init_db(engine)
+        if args.reset_all:
+            erased = reset_all(session)
+            print(f"Erased everything: {erased.products_deleted} products, {erased.batches_deleted} batches, "
+                  f"{erased.movements_deleted} movements.")
+        elif args.reset:
+            removed = reset_demo(session)
+            print(f"Removed demo data: {removed.products_deleted} products, {removed.batches_deleted} batches, "
+                  f"{removed.movements_deleted} movements.")
+        if has_non_demo_products(session) and not args.force:
+            print(
+                "This database already has products that are not demo data, so nothing was added.\n"
+                "Use a separate file (--database-url sqlite:///./demo.db), --reset-all --yes to start clean, "
+                "or --force to mix the demo in."
+            )
+            return 2
+        report = seed_demo(session, today)
+    finally:
+        session.close()
+        engine.dispose()
+
+    if report.products_created == 0:
+        print(f"Demo data is already in place ({report.products_skipped} products); nothing changed. "
+              "Use --reset to rebuild it with fresh dates.")
+    else:
+        print(
+            f"Demo data ready for {today.isoformat()}: {report.products_created} products, "
+            f"{report.batches_created} batches, {report.sales_recorded} sales, "
+            f"{report.write_offs_recorded} write-offs"
+            + (f" ({report.products_skipped} products already existed and were skipped)." if report.products_skipped else ".")
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
