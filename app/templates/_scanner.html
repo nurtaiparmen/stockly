@@ -1,0 +1,47 @@
+{# Camera barcode scanner: the button macro and the shared modal (included once, in base.html). #}
+
+{% macro scan_icon() -%}
+<svg class="scan-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none"
+     stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+    <path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/>
+    <path d="M7 8v8M10 8v8M13 8v8M17 8v8"/>
+</svg>
+{%- endmacro %}
+
+{#
+  target_id: id of the input to fill. submit: also submit that input's form (lookup flows); false only fills it.
+  icon_only: compact square button (navbar); the label stays available to screen readers.
+#}
+{% macro scan_button(target_id, submit=true, size="", variant="outline-success", icon_only=false, extra_class="") -%}
+<button class="btn btn-{{ variant }}{% if size %} btn-{{ size }}{% endif %} scan-btn{% if icon_only %} scan-btn-icon{% endif %} {{ extra_class }}"
+        type="button" data-scan-target="{{ target_id }}" data-scan-submit="{{ 'true' if submit else 'false' }}"
+        title="Сканировать штрихкод камерой"{% if icon_only %} aria-label="Сканировать штрихкод"{% endif %}>
+    {{ scan_icon() }}{% if not icon_only %}<span class="ms-1 scan-btn-label"><span class="d-sm-none">Сканировать</span><span class="d-none d-sm-inline">Сканировать штрихкод</span></span>{% endif %}
+</button>
+{%- endmacro %}
+
+{% macro scanner_modal() %}
+<div class="modal fade" id="scanner-modal" tabindex="-1" aria-labelledby="scanner-modal-title" aria-hidden="true"
+     data-library-url="{{ url_for('static', path='vendor/html5-qrcode/html5-qrcode.min.js') }}">
+    <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title h5" id="scanner-modal-title">Сканирование штрихкода</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+            </div>
+            <div class="modal-body">
+                <div id="scanner-region" class="scanner-region bg-dark rounded-3 overflow-hidden"></div>
+                <p class="small text-secondary mt-2 mb-0" id="scanner-status" role="status" aria-live="polite">
+                    Включаем камеру…
+                </p>
+                <div class="alert alert-warning mt-3 mb-0 d-none" role="alert" id="scanner-error"></div>
+            </div>
+            <div class="modal-footer flex-nowrap">
+                <button type="button" class="btn btn-outline-secondary w-100" id="scanner-manual">
+                    Ввести вручную или USB-сканером
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endmacro %}

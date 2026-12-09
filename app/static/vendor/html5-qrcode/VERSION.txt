@@ -1,0 +1,2 @@
+html5-qrcode 2.3.8 (https://github.com/mebjas/html5-qrcode), Apache License 2.0.
+File: html5-qrcode.min.js from the npm package html5-qrcode@2.3.8, unmodified.

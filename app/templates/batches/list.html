@@ -53,7 +53,7 @@
 
 {% if batches %}
 <div class="table-responsive bg-white rounded-3 shadow-sm">
-    <table class="table align-middle mb-0">
+    <table class="table table-stack align-middle mb-0">
         <thead>
         <tr>
             <th scope="col">Товар</th>
@@ -70,21 +70,21 @@
         {% for batch in batches %}
         {% set red = batch.is_red_alert and batch.quantity_on_hand > 0 %}
         <tr class="{% if red %}table-danger{% endif %}" data-expiry-status="{{ batch.expiry_status }}">
-            <td>{{ batch.product_name }}<br><code class="small">{{ batch.product_sku }}</code></td>
-            <td>{% if batch.batch_code %}<code>{{ batch.batch_code }}</code>{% else %}<span class="text-secondary">—</span>{% endif %}</td>
-            <td class="text-nowrap">{{ batch.received_date.strftime('%d.%m.%Y') }}</td>
-            <td class="text-nowrap {% if red %}fw-semibold text-danger{% endif %}">{{ batch.expiration_date.strftime('%d.%m.%Y') }}</td>
-            <td class="text-nowrap">
+            <td data-label="Товар">{{ batch.product_name }}<br><code class="small">{{ batch.product_sku }}</code></td>
+            <td data-label="Партия">{% if batch.batch_code %}<code>{{ batch.batch_code }}</code>{% else %}<span class="text-secondary">—</span>{% endif %}</td>
+            <td data-label="Поступила" class="text-nowrap">{{ batch.received_date.strftime('%d.%m.%Y') }}</td>
+            <td data-label="Годен до" class="text-nowrap {% if red %}fw-semibold text-danger{% endif %}">{{ batch.expiration_date.strftime('%d.%m.%Y') }}</td>
+            <td data-label="Осталось" class="text-nowrap">
                 {% if batch.days_left < 0 %}просрочено на {{ -batch.days_left }} дн.
                 {% elif batch.days_left == 0 %}истекает сегодня
                 {% else %}{{ batch.days_left }} дн.{% endif %}
             </td>
-            <td>
+            <td data-label="Статус">
                 <span class="badge {{ status_badges[batch.expiry_status] }}">{{ status_labels[batch.expiry_status] }}</span>
                 {% if batch.quantity_on_hand == 0 %}<span class="badge text-bg-secondary">Нет остатка</span>{% endif %}
             </td>
-            <td class="text-end text-nowrap">{{ batch.quantity_on_hand }} / {{ batch.quantity_received }}</td>
-            <td class="text-end text-nowrap">{{ format_price(batch.unit_cost_minor) }}</td>
+            <td data-label="Остаток / получено" class="text-end text-nowrap">{{ batch.quantity_on_hand }} / {{ batch.quantity_received }}</td>
+            <td data-label="Себестоимость, ₸" class="text-end text-nowrap">{{ format_price(batch.unit_cost_minor) }}</td>
         </tr>
         {% endfor %}
         </tbody>

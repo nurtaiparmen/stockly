@@ -27,7 +27,7 @@
             {% if not product.is_active %}· <span class="badge text-bg-secondary">Неактивен</span>{% endif %}
         </div>
     </div>
-    <div class="d-flex gap-2">
+    <div class="d-flex gap-2 card-header-actions">
         <a class="btn btn-outline-secondary" href="{{ url_for('product_edit', product_id=product.id) }}">Изменить</a>
         <a class="btn btn-success" id="receive-batch-link"
            href="{{ url_for('batch_new').include_query_params(product_id=product.id) }}">Принять партию</a>
@@ -50,7 +50,7 @@
 
 <div class="row g-3 mb-4">
     <div class="col-lg-5">
-        <div class="bg-white rounded-3 shadow-sm p-4 h-100" id="price-summary">
+        <div class="bg-white rounded-3 shadow-sm p-3 p-md-4 h-100" id="price-summary">
             <h2 class="h5 mb-3">Цена и наценка</h2>
             <dl class="row mb-0">
                 <dt class="col-7 fw-normal text-secondary">Наша цена</dt>
@@ -81,7 +81,7 @@
         </div>
     </div>
     <div class="col-lg-7">
-        <div class="bg-white rounded-3 shadow-sm p-4 h-100 border-start border-4 {% if s.changes_price %}border-warning{% else %}border-success{% endif %}" id="pricing-assistant">
+        <div class="bg-white rounded-3 shadow-sm p-3 p-md-4 h-100 border-start border-4 {% if s.changes_price %}border-warning{% else %}border-success{% endif %}" id="pricing-assistant">
             <h2 class="h5 mb-1">Помощник по цене и сроку</h2>
             <p class="small text-secondary mb-3">Рекомендация рассчитана по формуле, без догадок: срок годности ближайшей партии, себестоимость, рыночная цена и лимит скидки категории.</p>
             {% if assistant_error %}<div class="alert alert-warning py-2" role="alert">{{ assistant_error }}</div>{% endif %}
@@ -115,7 +115,7 @@
 
 <div class="row g-3 mb-4">
     <div class="col-lg-6">
-        <form class="bg-white rounded-3 shadow-sm p-4 h-100" method="post" novalidate action="{{ url_for('product_sale', product_id=product.id) }}" id="sale-form">
+        <form class="bg-white rounded-3 shadow-sm p-3 p-md-4 h-100" method="post" novalidate action="{{ url_for('product_sale', product_id=product.id) }}" id="sale-form">
             <h2 class="h5 mb-3">Продажа</h2>
             {% if sale_errors %}<div class="alert alert-danger py-2" role="alert">Продажа не проведена. Исправьте отмеченные поля.</div>{% endif %}
             <div class="row">
@@ -136,7 +136,7 @@
         </form>
     </div>
     <div class="col-lg-6">
-        <form class="bg-white rounded-3 shadow-sm p-4 h-100" method="post" novalidate action="{{ url_for('product_write_off', product_id=product.id) }}" id="write-off-form">
+        <form class="bg-white rounded-3 shadow-sm p-3 p-md-4 h-100" method="post" novalidate action="{{ url_for('product_write_off', product_id=product.id) }}" id="write-off-form">
             <h2 class="h5 mb-3">Списание</h2>
             {% if write_off_errors %}<div class="alert alert-danger py-2" role="alert">Списание не проведено. Исправьте отмеченные поля.</div>{% endif %}
             <div class="mb-3">
@@ -183,7 +183,7 @@
 <p class="small text-secondary">Сначала партии с самым ранним сроком годности. Сегодня: {{ today.strftime('%d.%m.%Y') }}.</p>
 {% if batches %}
 <div class="table-responsive bg-white rounded-3 shadow-sm mb-4">
-    <table class="table align-middle mb-0" id="batches-table">
+    <table class="table table-stack align-middle mb-0" id="batches-table">
         <thead>
         <tr>
             <th scope="col">Партия</th>
@@ -200,21 +200,21 @@
         {% for batch in batches %}
         {% set red = batch.is_red_alert and batch.quantity_on_hand > 0 %}
         <tr class="{% if red %}table-danger{% endif %}" data-batch-id="{{ batch.id }}" data-expiry-status="{{ batch.expiry_status }}">
-            <td>{% if batch.batch_code %}<code>{{ batch.batch_code }}</code>{% else %}№ {{ batch.id }}{% endif %}</td>
-            <td class="text-nowrap">{{ batch.received_date.strftime('%d.%m.%Y') }}</td>
-            <td class="text-nowrap {% if red %}fw-semibold text-danger{% endif %}">{{ batch.expiration_date.strftime('%d.%m.%Y') }}</td>
-            <td class="text-nowrap">
+            <td data-label="Партия">{% if batch.batch_code %}<code>{{ batch.batch_code }}</code>{% else %}№ {{ batch.id }}{% endif %}</td>
+            <td data-label="Поступила" class="text-nowrap">{{ batch.received_date.strftime('%d.%m.%Y') }}</td>
+            <td data-label="Годен до" class="text-nowrap {% if red %}fw-semibold text-danger{% endif %}">{{ batch.expiration_date.strftime('%d.%m.%Y') }}</td>
+            <td data-label="Осталось" class="text-nowrap">
                 {% if batch.days_left < 0 %}просрочено на {{ -batch.days_left }} дн.
                 {% elif batch.days_left == 0 %}истекает сегодня
                 {% else %}{{ batch.days_left }} дн.{% endif %}
             </td>
-            <td>
+            <td data-label="Статус">
                 <span class="badge {{ status_badges[batch.expiry_status] }}">{{ status_labels[batch.expiry_status] }}</span>
                 {% if batch.quantity_on_hand == 0 %}<span class="badge text-bg-secondary">Нет остатка</span>{% endif %}
             </td>
-            <td class="text-end text-nowrap">{{ batch.quantity_on_hand }} / {{ batch.quantity_received }}</td>
-            <td class="text-end text-nowrap">{{ format_price(batch.unit_cost_minor) }}</td>
-            <td class="text-end">
+            <td data-label="Остаток / получено" class="text-end text-nowrap">{{ batch.quantity_on_hand }} / {{ batch.quantity_received }}</td>
+            <td data-label="Себестоимость, ₸" class="text-end text-nowrap">{{ format_price(batch.unit_cost_minor) }}</td>
+            <td class="stack-actions text-end">
                 {% if batch.expiry_status == 'expired' and batch.quantity_on_hand > 0 %}
                 <form method="post" action="{{ url_for('product_write_off', product_id=product.id) }}" class="m-0 quick-write-off">
                     <input type="hidden" name="batch_id" value="{{ batch.id }}">
@@ -235,7 +235,7 @@
 <h2 class="h5 mb-2">Последние движения</h2>
 {% if movements %}
 <div class="table-responsive bg-white rounded-3 shadow-sm">
-    <table class="table table-sm align-middle mb-0" id="movements-table">
+    <table class="table table-stack table-sm align-middle mb-0" id="movements-table">
         <thead>
         <tr>
             <th scope="col">Дата</th>
@@ -249,12 +249,12 @@
         <tbody>
         {% for movement in movements %}
         <tr data-movement-type="{{ movement.movement_type }}">
-            <td class="text-nowrap">{{ movement.business_date.strftime('%d.%m.%Y') }}</td>
-            <td>{% if movement.movement_type == 'sale' %}<span class="badge text-bg-success">Продажа</span>{% else %}<span class="badge text-bg-danger">Списание</span>{% endif %}</td>
-            <td>{% if movement.batch_code %}<code>{{ movement.batch_code }}</code>{% else %}№ {{ movement.batch_id }}{% endif %}</td>
-            <td class="text-end">{{ movement.quantity }}</td>
-            <td class="text-end text-nowrap">{% if movement.unit_price_minor %}{{ format_price(movement.unit_price_minor) }}{% else %}—{% endif %}</td>
-            <td class="text-end text-nowrap">{% if movement.movement_type == 'sale' %}{{ format_price(movement.revenue_minor) }}{% else %}<span class="text-danger">−{{ format_price(movement.cost_minor) }}</span>{% endif %}</td>
+            <td data-label="Дата" class="text-nowrap">{{ movement.business_date.strftime('%d.%m.%Y') }}</td>
+            <td data-label="Тип">{% if movement.movement_type == 'sale' %}<span class="badge text-bg-success">Продажа</span>{% else %}<span class="badge text-bg-danger">Списание</span>{% endif %}</td>
+            <td data-label="Партия">{% if movement.batch_code %}<code>{{ movement.batch_code }}</code>{% else %}№ {{ movement.batch_id }}{% endif %}</td>
+            <td data-label="Кол-во" class="text-end">{{ movement.quantity }}</td>
+            <td data-label="Цена, ₸" class="text-end text-nowrap">{% if movement.unit_price_minor %}{{ format_price(movement.unit_price_minor) }}{% else %}—{% endif %}</td>
+            <td data-label="Выручка / убыток, ₸" class="text-end text-nowrap">{% if movement.movement_type == 'sale' %}{{ format_price(movement.revenue_minor) }}{% else %}<span class="text-danger">−{{ format_price(movement.cost_minor) }}</span>{% endif %}</td>
         </tr>
         {% endfor %}
         </tbody>

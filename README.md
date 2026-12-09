@@ -41,11 +41,33 @@ uvicorn app.main:app --reload
 - Sales and write-offs: http://127.0.0.1:8000/movements
 - API docs: http://127.0.0.1:8000/docs
 - Health check: http://127.0.0.1:8000/api/v1/health
+- PWA: `/manifest.json`, `/sw.js`
 
 The SQLite database file `freshprice.db` is created in the project root on first start.
 To use a different file, set `FRESHPRICE_DATABASE_URL`, for example `sqlite:///./dev.db`
 (PowerShell: `$env:FRESHPRICE_DATABASE_URL = "sqlite:///./dev.db"`, set it in the same window before `uvicorn`).
 The database file name and the `FRESHPRICE_*` environment variables keep their old names for now, so existing local data keeps working.
+
+## Phones: install as an app and scan with the camera
+
+Stockly is a PWA: open it in Chrome (Android) or Safari (iPhone) and choose
+"Установить приложение" / "На экран «Домой»". Next to every lookup bar there is a
+"Сканировать штрихкод" button (in the green header on other pages): point the camera at the
+barcode and an exact match opens the product card, anything else shows the search results.
+On the product form the scan only fills the barcode field.
+
+**HTTPS is required on phones.** Browsers give camera access and allow installing only on
+`https://` addresses or on `localhost`. A phone opening `http://192.168.x.x:8000` gets a clear
+message and can still type the code or use a USB/Bluetooth scanner. For the pilot, serve Stockly
+over HTTPS (a certificate for the store's address, or an HTTPS tunnel/reverse proxy in front of uvicorn).
+
+Data is never cached on the phone: pages and `/api/` always come from the server, sales,
+write-offs and prices are never intercepted, and without a network the app shows "Нет соединения
+с сервером" instead of old stock or prices. Only static files (CSS, JS, icons) are cached; after
+changing them, bump `CACHE_NAME` in `app/pwa/sw.js` so phones pick up the new version at once.
+
+The camera decoder is html5-qrcode 2.3.8 (Apache-2.0, vendored in `app/static/vendor/html5-qrcode/`,
+loaded only when the scanner opens); it uses the browser's native BarcodeDetector where available.
 
 ## Demo data
 
@@ -176,8 +198,9 @@ app/
   services/        all business logic (dashboard.py: KPIs and the attention list)
   routers/api/     JSON API under /api/v1
   routers/web/     HTML pages (Jinja2, Russian UI)
-  templates/       Jinja2 templates
-  static/          CSS and vendored Bootstrap 5
+  pwa/sw.js        service worker, served at /sw.js (manifest: routers/web/pwa.py)
+  templates/       Jinja2 templates (_scanner.html: scan button + camera modal)
+  static/          CSS, JS (scanner.js, pwa.js), icons, offline page, vendored Bootstrap 5 and html5-qrcode
 tests/             pytest suite
 ```
 

@@ -1,8 +1,10 @@
 {% extends "base.html" %}
+{% from "_scanner.html" import scan_button %}
 
 {% block title %}Товары{% endblock %}
 
-{# This page has its own lookup bar. #}
+{# This page has its own lookup bar (with its own scan button). #}
+{% block nav_scan %}{% endblock %}
 {% block nav_search %}{% endblock %}
 
 {% block content %}
@@ -12,12 +14,16 @@
 </div>
 
 <form class="row g-2 mb-3" method="get" action="{{ url_for('product_lookup') }}" id="lookup-form">
-    <div class="col-md-10">
-        <input class="form-control" type="search" name="code" autofocus
+    <div class="col-12 col-md">
+        <input class="form-control" type="search" name="code" id="lookup-code" autofocus autocomplete="off"
+               enterkeyhint="search"
                placeholder="Сканируйте штрихкод или введите артикул — откроется карточка товара"
                aria-label="Быстрый поиск по штрихкоду или артикулу">
     </div>
-    <div class="col-md-2 d-grid">
+    <div class="col-6 col-md-auto d-grid">
+        {{ scan_button("lookup-code") }}
+    </div>
+    <div class="col-6 col-md-auto d-grid">
         <button class="btn btn-success" type="submit">Открыть карточку</button>
     </div>
 </form>
@@ -53,7 +59,7 @@
 
 {% if products %}
 <div class="table-responsive bg-white rounded-3 shadow-sm">
-    <table class="table table-hover align-middle mb-0">
+    <table class="table table-stack table-hover align-middle mb-0">
         <thead>
         <tr>
             <th scope="col">Артикул</th>
@@ -69,20 +75,20 @@
         <tbody>
         {% for product in products %}
         <tr>
-            <td><code>{{ product.sku }}</code></td>
-            <td>{% if product.barcode %}<code>{{ product.barcode }}</code>{% else %}<span class="text-secondary">—</span>{% endif %}</td>
-            <td><a href="{{ url_for('product_card', product_id=product.id) }}">{{ product.name }}</a></td>
-            <td>{{ product.category.name }}</td>
-            <td class="text-end text-nowrap">{{ format_price(product.price_minor) }}</td>
-            <td class="text-end text-nowrap">{% if product.market_price_minor is not none %}{{ format_price(product.market_price_minor) }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
-            <td>
+            <td data-label="Артикул"><code>{{ product.sku }}</code></td>
+            <td data-label="Штрихкод">{% if product.barcode %}<code>{{ product.barcode }}</code>{% else %}<span class="text-secondary">—</span>{% endif %}</td>
+            <td data-label="Название"><a href="{{ url_for('product_card', product_id=product.id) }}">{{ product.name }}</a></td>
+            <td data-label="Категория">{{ product.category.name }}</td>
+            <td data-label="Цена, ₸" class="text-end text-nowrap">{{ format_price(product.price_minor) }}</td>
+            <td data-label="Рыночная цена, ₸" class="text-end text-nowrap">{% if product.market_price_minor is not none %}{{ format_price(product.market_price_minor) }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
+            <td data-label="Статус">
                 {% if product.is_active %}
                 <span class="badge text-bg-success">Активен</span>
                 {% else %}
                 <span class="badge text-bg-secondary">Неактивен</span>
                 {% endif %}
             </td>
-            <td class="text-end">
+            <td class="stack-actions text-end">
                 <a class="btn btn-sm btn-outline-success"
                    href="{{ url_for('product_card', product_id=product.id) }}">Карточка</a>
                 <a class="btn btn-sm btn-outline-secondary"

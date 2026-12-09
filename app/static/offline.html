@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#198754">
+    <title>Нет соединения — Stockly</title>
+    <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
+</head>
+<body class="bg-body-tertiary">
+<main class="container py-5" style="max-width: 32rem;" id="offline-page">
+    <img src="/static/icons/icon.svg" width="64" height="64" alt="" class="mb-3">
+    <h1 class="h4">Нет соединения с сервером</h1>
+    <p>Stockly показывает остатки, сроки и цены только в реальном времени, поэтому без сети страница не открывается.</p>
+    <p class="text-secondary small">Проверьте Wi-Fi или мобильный интернет и попробуйте ещё раз. Продажи и списания, начатые без сети, не проводятся.</p>
+    <button class="btn btn-success btn-lg w-100" type="button" onclick="window.location.reload()">Обновить</button>
+</main>
+</body>
+</html>

@@ -1,9 +1,20 @@
+{% from "_scanner.html" import scan_button, scanner_modal with context -%}
 <!doctype html>
 <html lang="ru">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{% block title %}Stockly{% endblock %} — Stockly</title>
+    <meta name="description" content="Stockly — учёт остатков, сроков годности и цен в продуктовом магазине.">
+    <meta name="theme-color" content="#198754">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Stockly">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <link rel="manifest" href="{{ url_for('pwa_manifest') }}">
+    <link rel="icon" href="{{ url_for('static', path='icons/icon.svg') }}" type="image/svg+xml">
+    <link rel="icon" href="{{ url_for('static', path='icons/favicon-32.png') }}" type="image/png" sizes="32x32">
+    <link rel="apple-touch-icon" href="{{ url_for('static', path='icons/apple-touch-icon.png') }}">
     <link rel="stylesheet" href="{{ url_for('static', path='vendor/bootstrap/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', path='css/app.css') }}">
 </head>
@@ -11,6 +22,10 @@
 <nav class="navbar navbar-expand-lg bg-success" data-bs-theme="dark" id="main-navbar">
     <div class="container">
         <a class="navbar-brand fw-semibold" href="{{ url_for('dashboard') }}">Stockly</a>
+        {# Phones: one tap from the header to the camera; the read code goes through the navbar lookup form. #}
+        {% block nav_scan %}
+        {{ scan_button("nav-lookup-code", variant="light", icon_only=true, extra_class="d-lg-none ms-auto me-2") }}
+        {% endblock %}
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav"
                 aria-controls="mainNav" aria-expanded="false" aria-label="Открыть меню">
             <span class="navbar-toggler-icon"></span>
@@ -40,11 +55,13 @@
             </ul>
             {# Quick lookup on every page; the dashboard and the product list have their own big bar. #}
             {% block nav_search %}
-            <form class="d-flex mt-2 mt-lg-0" role="search" method="get" action="{{ url_for('product_lookup') }}"
-                  id="nav-lookup-form">
-                <input class="form-control form-control-sm me-2" type="search" name="code" autocomplete="off"
+            <form class="d-flex gap-2 mt-2 mb-2 mb-lg-0 mt-lg-0" role="search" method="get"
+                  action="{{ url_for('product_lookup') }}" id="nav-lookup-form">
+                <input class="form-control form-control-sm" type="search" name="code" autocomplete="off"
+                       id="nav-lookup-code" enterkeyhint="search"
                        placeholder="Штрихкод, артикул или название"
                        aria-label="Быстрый поиск по штрихкоду, артикулу или названию">
+                {{ scan_button("nav-lookup-code", size="sm", variant="light", icon_only=true) }}
                 <button class="btn btn-sm btn-light" type="submit">Найти</button>
             </form>
             {% endblock %}
@@ -52,16 +69,20 @@
     </div>
 </nav>
 
-<main class="container py-4 flex-grow-1">
+<main class="container py-3 py-md-4 flex-grow-1">
     {% block content %}{% endblock %}
 </main>
 
-<footer class="border-top py-3 bg-white">
+<footer class="border-top py-3 bg-white app-footer">
     <div class="container small text-secondary">
         Stockly — меньше списаний, больше продаж
     </div>
 </footer>
 
+{{ scanner_modal() }}
+
 <script src="{{ url_for('static', path='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
+<script src="{{ url_for('static', path='js/scanner.js') }}"></script>
+<script src="{{ url_for('static', path='js/pwa.js') }}" data-sw-url="{{ url_for('pwa_service_worker') }}"></script>
 </body>
 </html>

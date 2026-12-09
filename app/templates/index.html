@@ -1,8 +1,10 @@
 {% extends "base.html" %}
+{% from "_scanner.html" import scan_button %}
 
 {% block title %}Главная{% endblock %}
 
-{# The big lookup bar below replaces the compact one in the navigation bar. #}
+{# The big lookup bar below (with its own scan button) replaces the compact one in the navigation bar. #}
+{% block nav_scan %}{% endblock %}
 {% block nav_search %}{% endblock %}
 
 {% set stock = data.stock %}
@@ -32,13 +34,17 @@
 {% endif %}
 
 <form class="row g-2 mb-4" method="get" action="{{ url_for('product_lookup') }}" id="lookup-form">
-    <div class="col-md-9 col-lg-10">
-        <input class="form-control form-control-lg" type="search" name="code" autofocus autocomplete="off"
+    <div class="col-12 col-md">
+        <input class="form-control form-control-lg" type="search" name="code" id="lookup-code" autofocus autocomplete="off"
+               enterkeyhint="search"
                placeholder="Сканируйте штрихкод или введите артикул / название товара"
                aria-label="Быстрый поиск по штрихкоду, артикулу или названию">
     </div>
-    <div class="col-md-3 col-lg-2 d-grid">
-        <button class="btn btn-success btn-lg" type="submit">Найти</button>
+    <div class="col-7 col-md-auto d-grid">
+        {{ scan_button("lookup-code", size="lg") }}
+    </div>
+    <div class="col-5 col-md-auto d-grid">
+        <button class="btn btn-success btn-lg px-md-4" type="submit">Найти</button>
     </div>
     <div class="form-text">
         Точный штрихкод или артикул открывает карточку товара, остальное — список найденных товаров.
@@ -81,7 +87,7 @@
 
     {% if data.attention %}
     <div class="table-responsive">
-        <table class="table table-hover align-middle mb-0" id="attention-table">
+        <table class="table table-stack table-hover align-middle mb-0" id="attention-table">
             <thead>
             <tr>
                 <th scope="col">Товар</th>
@@ -94,13 +100,13 @@
             <tbody>
             {% for item in data.attention %}
             <tr class="{% if item.level == 'expired' %}table-danger{% endif %}" data-product-id="{{ item.product_id }}">
-                <td>
+                <td data-label="Товар">
                     <a class="fw-semibold" href="{{ url_for('product_card', product_id=item.product_id) }}">{{ item.name }}</a>
                     <div class="small text-secondary"><code>{{ item.sku }}</code>
                         {% if not item.is_active %}<span class="badge text-bg-secondary">Неактивен</span>{% endif %}
                     </div>
                 </td>
-                <td>
+                <td data-label="Что не так">
                     {% if item.expired_units %}
                     <div><span class="badge text-bg-danger">Просрочено</span>
                         {{ item.expired_units }} шт. (партий: {{ item.expired_batches }}) — {{ format_price(item.expired_loss_minor) }} ₸</div>
@@ -111,7 +117,7 @@
                         ({% if item.days_left == 0 %}истекает сегодня{% else %}осталось {{ item.days_left }} дн.{% endif %})</div>
                     {% endif %}
                 </td>
-                <td class="small">
+                <td data-label="Цена и рекомендация" class="small">
                     <div class="text-nowrap">Сейчас: {{ format_price(item.current_price_minor) }} ₸</div>
                     {% if item.suggested_price_minor is not none %}
                     <div class="fw-semibold text-nowrap">Рекомендуем: {{ format_price(item.suggested_price_minor) }} ₸
@@ -122,8 +128,8 @@
                     <div class="text-secondary">—</div>
                     {% endif %}
                 </td>
-                <td class="text-end text-nowrap">{{ format_price(item.at_risk_minor) }} ₸</td>
-                <td class="text-end">
+                <td data-label="Под угрозой (по себестоимости)" class="text-end text-nowrap">{{ format_price(item.at_risk_minor) }} ₸</td>
+                <td class="stack-actions text-end">
                     <div class="d-flex flex-wrap justify-content-end gap-1">
                         <a class="btn btn-sm btn-outline-success"
                            href="{{ url_for('product_card', product_id=item.product_id) }}">Карточка</a>
@@ -159,7 +165,7 @@
     {% endif %}
 </section>
 
-<div class="d-flex flex-wrap gap-2">
+<div class="d-flex flex-column flex-sm-row flex-wrap gap-2" id="dashboard-actions">
     <a class="btn btn-success" href="{{ url_for('batch_new') }}">Принять партию</a>
     <a class="btn btn-outline-success" href="{{ url_for('movement_list') }}">Продажи и списания</a>
     <a class="btn btn-outline-secondary" href="{{ url_for('product_new') }}">Добавить товар</a>

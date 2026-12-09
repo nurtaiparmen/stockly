@@ -28,7 +28,7 @@
 
 <div class="row g-3 mb-4">
     <div class="col-lg-6">
-        <form class="bg-white rounded-3 shadow-sm p-4 h-100" method="post" novalidate action="{{ url_for('movement_sale') }}" id="sale-form">
+        <form class="bg-white rounded-3 shadow-sm p-3 p-md-4 h-100" method="post" novalidate action="{{ url_for('movement_sale') }}" id="sale-form">
             <h2 class="h5 mb-3">Продажа</h2>
             {% if sale_errors %}
             <div class="alert alert-danger py-2" role="alert">Продажа не проведена. Исправьте отмеченные поля.</div>
@@ -60,7 +60,7 @@
         </form>
     </div>
     <div class="col-lg-6">
-        <form class="bg-white rounded-3 shadow-sm p-4 h-100" method="post" novalidate action="{{ url_for('movement_write_off') }}" id="write-off-form">
+        <form class="bg-white rounded-3 shadow-sm p-3 p-md-4 h-100" method="post" novalidate action="{{ url_for('movement_write_off') }}" id="write-off-form">
             <h2 class="h5 mb-3">Списание партии</h2>
             {% if write_off_errors %}
             <div class="alert alert-danger py-2" role="alert">Списание не проведено. Исправьте отмеченные поля.</div>
@@ -123,7 +123,7 @@
 
 {% if movements %}
 <div class="table-responsive bg-white rounded-3 shadow-sm">
-    <table class="table align-middle mb-0">
+    <table class="table table-stack align-middle mb-0">
         <thead>
         <tr>
             <th scope="col">Дата</th>
@@ -140,24 +140,24 @@
         <tbody>
         {% for movement in movements %}
         <tr data-movement-type="{{ movement.movement_type }}">
-            <td class="text-nowrap">{{ movement.business_date.strftime('%d.%m.%Y') }}</td>
-            <td>
+            <td data-label="Дата" class="text-nowrap">{{ movement.business_date.strftime('%d.%m.%Y') }}</td>
+            <td data-label="Тип">
                 {% if movement.movement_type == 'sale' %}<span class="badge text-bg-success">Продажа</span>
                 {% else %}<span class="badge text-bg-danger">Списание</span>{% endif %}
             </td>
-            <td>{{ movement.product_name }}<br><code class="small">{{ movement.product_sku }}</code></td>
-            <td class="text-nowrap">
+            <td data-label="Товар">{{ movement.product_name }}<br><code class="small">{{ movement.product_sku }}</code></td>
+            <td data-label="Партия" class="text-nowrap">
                 {% if movement.batch_code %}<code>{{ movement.batch_code }}</code>{% else %}№ {{ movement.batch_id }}{% endif %}
                 <br><span class="small text-secondary">годен до {{ movement.batch_expiration_date.strftime('%d.%m.%Y') }}</span>
             </td>
-            <td class="text-end">{{ movement.quantity }}</td>
-            <td class="text-end text-nowrap">{% if movement.unit_price_minor %}{{ format_price(movement.unit_price_minor) }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
-            <td class="text-end text-nowrap">{{ format_price(movement.unit_cost_minor) }}</td>
-            <td class="text-end text-nowrap">
+            <td data-label="Кол-во" class="text-end">{{ movement.quantity }}</td>
+            <td data-label="Цена, ₸" class="text-end text-nowrap">{% if movement.unit_price_minor %}{{ format_price(movement.unit_price_minor) }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
+            <td data-label="Себестоимость, ₸" class="text-end text-nowrap">{{ format_price(movement.unit_cost_minor) }}</td>
+            <td data-label="Выручка / убыток, ₸" class="text-end text-nowrap">
                 {% if movement.movement_type == 'sale' %}{{ format_price(movement.revenue_minor) }}
                 {% else %}<span class="text-danger">−{{ format_price(movement.cost_minor) }}</span>{% endif %}
             </td>
-            <td>{% if movement.reason %}{{ reasons.get(movement.reason, movement.reason) }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
+            <td data-label="Причина">{% if movement.reason %}{{ reasons.get(movement.reason, movement.reason) }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
         </tr>
         {% endfor %}
         </tbody>

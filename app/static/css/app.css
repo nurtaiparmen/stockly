@@ -19,3 +19,180 @@
     font-weight: 600;
     line-height: 1.2;
 }
+
+/* ------------------------------------------------------------------
+   Mobile / PWA
+   ------------------------------------------------------------------ */
+
+/* Installed app (standalone): keep content clear of the notch and the home indicator. */
+#main-navbar {
+    padding-top: max(var(--bs-navbar-padding-y), env(safe-area-inset-top));
+}
+
+body {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+}
+
+.app-footer {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom)) !important;
+}
+
+/* Long codes must wrap instead of widening the page. */
+code {
+    overflow-wrap: anywhere;
+}
+
+/* Scan buttons */
+.scan-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    white-space: nowrap;
+}
+
+.scan-btn-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.scan-btn-icon {
+    padding-left: 0.6rem;
+    padding-right: 0.6rem;
+}
+
+.scan-icon {
+    flex-shrink: 0;
+}
+
+/* Scanner modal: the camera picture fills the width. */
+.scanner-region {
+    width: 100%;
+    min-height: 240px;
+}
+
+.scanner-region video {
+    display: block;
+    width: 100% !important;
+    height: auto !important;
+    object-fit: cover;
+}
+
+/* Comfortable tap targets on touch screens (about 44 px). */
+@media (pointer: coarse) {
+    .btn,
+    .form-control,
+    .form-select {
+        min-height: 2.75rem;
+    }
+
+    .btn-sm,
+    .form-control-sm,
+    .form-select-sm {
+        min-height: 2.5rem;
+    }
+
+    .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .form-check-input {
+        width: 1.35em;
+        height: 1.35em;
+    }
+
+    .form-check-label {
+        padding-left: 0.25rem;
+        padding-top: 0.15rem;
+    }
+
+    .navbar-nav .nav-link {
+        padding-top: 0.7rem;
+        padding-bottom: 0.7rem;
+    }
+}
+
+/* iOS Safari zooms into inputs whose text is smaller than 16 px. */
+@media (max-width: 991.98px) {
+    .form-control,
+    .form-control-sm,
+    .form-select,
+    .form-select-sm {
+        font-size: 1rem;
+    }
+}
+
+/* Phones */
+@media (max-width: 575.98px) {
+    h1.h3 {
+        font-size: 1.35rem;
+    }
+
+    .kpi-value {
+        font-size: 1.35rem;
+    }
+
+    /* Main actions as full-width buttons. */
+    #sale-form .btn[type="submit"],
+    #write-off-form .btn[type="submit"],
+    #apply-price-form .btn,
+    #write-off-expired,
+    #dashboard-actions .btn {
+        width: 100%;
+    }
+
+    .card-header-actions {
+        width: 100%;
+    }
+
+    .card-header-actions .btn {
+        flex: 1 1 0;
+    }
+
+    /* Data tables become stacked cards: one row = one block, each cell labelled by its column header. */
+    .table-stack > thead {
+        display: none;
+    }
+
+    .table-stack,
+    .table-stack > tbody,
+    .table-stack > tbody > tr,
+    .table-stack > tbody > tr > td {
+        display: block;
+        width: 100%;
+    }
+
+    .table-stack > tbody > tr {
+        padding: 0.6rem 0;
+        border-bottom: var(--bs-border-width) solid var(--bs-border-color);
+    }
+
+    .table-stack > tbody > tr:last-child {
+        border-bottom: 0;
+    }
+
+    .table-stack > tbody > tr > td {
+        border-bottom: 0;
+        padding: 0.15rem 0.75rem;
+        text-align: start !important;
+        white-space: normal !important;
+    }
+
+    .table-stack > tbody > tr > td[data-label]::before {
+        content: attr(data-label) ": ";
+        color: var(--bs-secondary-color);
+        font-size: 0.875em;
+    }
+
+    .table-stack > tbody > tr > td.stack-actions {
+        padding-top: 0.5rem;
+    }
+
+
+    .table-stack .stack-actions .d-flex {
+        justify-content: flex-start !important;
+    }
+}
