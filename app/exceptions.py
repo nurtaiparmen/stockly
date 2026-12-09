@@ -57,3 +57,15 @@ class InactiveProductError(BusinessRuleError):
 
 class InvalidBatchDatesError(BusinessRuleError):
     """The expiration date is earlier than the received date."""
+
+
+class InsufficientStockError(ConflictError):
+    """Not enough (non-expired) stock on hand for a sale or write-off."""
+
+    code = "insufficient_stock"
+
+
+class BatchNotExpiredError(BusinessRuleError):
+    """A write-off with reason "expired" was requested for a batch that is not expired yet."""
+
+    code = "batch_not_expired"

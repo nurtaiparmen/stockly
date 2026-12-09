@@ -21,6 +21,7 @@ uvicorn app.main:app --reload
 - Web UI: http://127.0.0.1:8000/
 - Products: http://127.0.0.1:8000/products
 - Batches: http://127.0.0.1:8000/batches (receive a batch: `/batches/new`)
+- Sales and write-offs: http://127.0.0.1:8000/movements
 - API docs: http://127.0.0.1:8000/docs
 - Health check: http://127.0.0.1:8000/api/v1/health
 
@@ -61,6 +62,20 @@ Expiry status is never stored. It is calculated from `expiration_date` and today
 
 `expiring_within_days=N` returns batches that are not yet expired and expire within N days (0 = today only).
 
+## Sales and write-offs API
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/v1/movements/sales` | `{product_id, quantity, unit_price_minor?}` → 201 with totals and one movement per batch used |
+| POST | `/api/v1/movements/write-offs` | `{batch_id, quantity?, reason?}` → 201; `quantity` defaults to everything on hand, `reason` to `expired` |
+| POST | `/api/v1/movements/write-offs/expired` | writes off every expired batch with stock in one transaction → 200 `{batches_count, units_count, loss_minor, movements}` |
+| GET | `/api/v1/movements` | newest first; filters: `product_id`, `movement_type` (`sale`, `write_off`), `batch_id`, `limit`, `offset` |
+
+A sale takes units from the product's batches in FEFO order, using only batches that are not expired (`expiration_date >= today`) and have stock. Expired stock is never sold. If there is not enough non-expired stock, nothing changes and the API answers 409 `insufficient_stock`. Without `unit_price_minor` the product's current `price_minor` is used.
+Each movement stores `unit_cost_minor` copied from the batch at that moment, so cost of goods sold and write-off losses stay correct later. `revenue_minor` = quantity × price (sales), `cost_minor` = quantity × cost (COGS for a sale, loss for a write-off).
+Errors: 404 unknown product or batch; 409 `insufficient_stock` (not enough stock, or writing off more than on hand); 422 inactive product, or `batch_not_expired` (reason `expired` for a batch that is still sellable — use another reason such as `damaged`).
+All stock changes run in one database transaction and use a guarded update, so stock never goes below zero.
+
 Categories have no web page yet: create them through http://127.0.0.1:8000/docs.
 
 ## Test
@@ -80,7 +95,7 @@ app/
   database.py      engine, sessions, Base, SQLite foreign keys
   dependencies.py  get_db, get_today
   exceptions.py    domain errors -> HTTP status codes
-  models/          SQLAlchemy ORM models (catalog, inventory batches)
+  models/          SQLAlchemy ORM models (catalog, inventory batches, stock movements)
   schemas/         Pydantic models
   services/        all business logic
   routers/api/     JSON API under /api/v1

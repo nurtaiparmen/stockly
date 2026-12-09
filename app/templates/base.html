@@ -29,6 +29,10 @@
                     <a class="nav-link {% if active_page == 'batches' %}active{% endif %}"
                        href="{{ url_for('batch_list') }}">Партии</a>
                 </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if active_page == 'movements' %}active{% endif %}"
+                       href="{{ url_for('movement_list') }}">Продажи и списания</a>
+                </li>
             </ul>
         </div>
     </div>

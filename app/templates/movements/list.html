@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+
+{% block title %}Продажи и списания{% endblock %}
+
+{% macro invalid(errors, field) %}{% if field in errors %}is-invalid{% endif %}{% endmacro %}
+{% macro feedback(errors, field) %}{% if field in errors %}<div class="invalid-feedback">{{ errors[field] }}</div>{% endif %}{% endmacro %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">Продажи и списания</h1>
+    <form method="post" action="{{ url_for('movement_write_off_expired') }}" class="m-0">
+        <button class="btn btn-danger" type="submit" id="write-off-expired"
+                {% if expired_count == 0 %}disabled{% endif %}>
+            Списать всю просрочку{% if expired_count %} ({{ expired_count }}){% endif %}
+        </button>
+    </form>
+</div>
+
+{% if success_message %}
+<div class="alert alert-success" role="alert">{{ success_message }}</div>
+{% endif %}
+
+<p class="small text-secondary">
+    Сегодня: {{ today.strftime('%d.%m.%Y') }}. Продажа списывает товар по FEFO — сначала партии с самым ранним сроком годности.
+    Просроченные партии не продаются: их можно только списать.
+    {% if expired_count %}<span class="text-danger fw-semibold">Просроченных партий с остатком: {{ expired_count }}.</span>{% endif %}
+</p>
+
+<div class="row g-3 mb-4">
+    <div class="col-lg-6">
+        <form class="bg-white rounded-3 shadow-sm p-4 h-100" method="post" novalidate action="{{ url_for('movement_sale') }}" id="sale-form">
+            <h2 class="h5 mb-3">Продажа</h2>
+            {% if sale_errors %}
+            <div class="alert alert-danger py-2" role="alert">Продажа не проведена. Исправьте отмеченные поля.</div>
+            {% endif %}
+            <div class="mb-3">
+                <label class="form-label" for="sale_product_id">Товар</label>
+                <select class="form-select {{ invalid(sale_errors, 'product_id') }}" id="sale_product_id" name="product_id">
+                    <option value="">Выберите товар</option>
+                    {% for product in active_products %}
+                    <option value="{{ product.id }}" {% if product.id|string == sale_form.product_id %}selected{% endif %}>{{ product.name }} ({{ product.sku }}) — {{ format_price(product.price_minor) }} ₸</option>
+                    {% endfor %}
+                </select>
+                {{ feedback(sale_errors, 'product_id') }}
+            </div>
+            <div class="row">
+                <div class="col-md-6 mb-3">
+                    <label class="form-label" for="sale_quantity">Количество, шт.</label>
+                    <input class="form-control {{ invalid(sale_errors, 'quantity') }}" id="sale_quantity" name="quantity" inputmode="numeric" value="{{ sale_form.quantity }}">
+                    {{ feedback(sale_errors, 'quantity') }}
+                </div>
+                <div class="col-md-6 mb-3">
+                    <label class="form-label" for="sale_unit_price">Цена за единицу, ₸</label>
+                    <input class="form-control {{ invalid(sale_errors, 'unit_price_minor') }}" id="sale_unit_price" name="unit_price" inputmode="decimal" value="{{ sale_form.unit_price }}" placeholder="по цене товара">
+                    {{ feedback(sale_errors, 'unit_price_minor') }}
+                    <div class="form-text">Если оставить пустой — текущая цена товара.</div>
+                </div>
+            </div>
+            <button class="btn btn-success" type="submit">Провести продажу</button>
+        </form>
+    </div>
+    <div class="col-lg-6">
+        <form class="bg-white rounded-3 shadow-sm p-4 h-100" method="post" novalidate action="{{ url_for('movement_write_off') }}" id="write-off-form">
+            <h2 class="h5 mb-3">Списание партии</h2>
+            {% if write_off_errors %}
+            <div class="alert alert-danger py-2" role="alert">Списание не проведено. Исправьте отмеченные поля.</div>
+            {% endif %}
+            <div class="mb-3">
+                <label class="form-label" for="write_off_batch_id">Партия</label>
+                <select class="form-select {{ invalid(write_off_errors, 'batch_id') }}" id="write_off_batch_id" name="batch_id">
+                    <option value="">Выберите партию</option>
+                    {% for batch in batches %}
+                    <option value="{{ batch.id }}" {% if batch.id|string == write_off_form.batch_id %}selected{% endif %}>
+                        {% if batch.expiry_status == 'expired' %}[ПРОСРОЧЕНО] {% endif %}{{ batch.product_name }}{% if batch.batch_code %} · {{ batch.batch_code }}{% endif %} · годен до {{ batch.expiration_date.strftime('%d.%m.%Y') }} · остаток {{ batch.quantity_on_hand }} шт.
+                    </option>
+                    {% endfor %}
+                </select>
+                {{ feedback(write_off_errors, 'batch_id') }}
+            </div>
+            <div class="row">
+                <div class="col-md-6 mb-3">
+                    <label class="form-label" for="write_off_quantity">Количество, шт.</label>
+                    <input class="form-control {{ invalid(write_off_errors, 'quantity') }}" id="write_off_quantity" name="quantity" inputmode="numeric" value="{{ write_off_form.quantity }}" placeholder="весь остаток">
+                    {{ feedback(write_off_errors, 'quantity') }}
+                    <div class="form-text">Если оставить пустым — весь остаток партии.</div>
+                </div>
+                <div class="col-md-6 mb-3">
+                    <label class="form-label" for="write_off_reason">Причина</label>
+                    <select class="form-select {{ invalid(write_off_errors, 'reason') }}" id="write_off_reason" name="reason">
+                        {% for value, label in reasons.items() %}
+                        <option value="{{ value }}" {% if value == write_off_form.reason %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                    {{ feedback(write_off_errors, 'reason') }}
+                </div>
+            </div>
+            <button class="btn btn-outline-danger" type="submit">Списать</button>
+        </form>
+    </div>
+</div>
+
+<h2 class="h5 mb-3">История движений</h2>
+<form class="row g-2 mb-3" method="get" action="{{ url_for('movement_list') }}">
+    <div class="col-md-5">
+        <select class="form-select" name="product_id" aria-label="Товар">
+            <option value="">Все товары</option>
+            {% for product in all_products %}
+            <option value="{{ product.id }}" {% if product.id == selected_product %}selected{% endif %}>{{ product.name }} ({{ product.sku }})</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-md-4">
+        <select class="form-select" name="movement_type" aria-label="Тип движения">
+            <option value="">Все движения</option>
+            <option value="sale" {% if selected_type == 'sale' %}selected{% endif %}>Продажи</option>
+            <option value="write_off" {% if selected_type == 'write_off' %}selected{% endif %}>Списания</option>
+        </select>
+    </div>
+    <div class="col-md-3 d-grid">
+        <button class="btn btn-outline-success" type="submit">Показать</button>
+    </div>
+</form>
+
+{% if movements %}
+<div class="table-responsive bg-white rounded-3 shadow-sm">
+    <table class="table align-middle mb-0">
+        <thead>
+        <tr>
+            <th scope="col">Дата</th>
+            <th scope="col">Тип</th>
+            <th scope="col">Товар</th>
+            <th scope="col">Партия</th>
+            <th scope="col" class="text-end">Кол-во</th>
+            <th scope="col" class="text-end">Цена, ₸</th>
+            <th scope="col" class="text-end">Себестоимость, ₸</th>
+            <th scope="col" class="text-end">Выручка / убыток, ₸</th>
+            <th scope="col">Причина</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for movement in movements %}
+        <tr data-movement-type="{{ movement.movement_type }}">
+            <td class="text-nowrap">{{ movement.business_date.strftime('%d.%m.%Y') }}</td>
+            <td>
+                {% if movement.movement_type == 'sale' %}<span class="badge text-bg-success">Продажа</span>
+                {% else %}<span class="badge text-bg-danger">Списание</span>{% endif %}
+            </td>
+            <td>{{ movement.product_name }}<br><code class="small">{{ movement.product_sku }}</code></td>
+            <td class="text-nowrap">
+                {% if movement.batch_code %}<code>{{ movement.batch_code }}</code>{% else %}№ {{ movement.batch_id }}{% endif %}
+                <br><span class="small text-secondary">годен до {{ movement.batch_expiration_date.strftime('%d.%m.%Y') }}</span>
+            </td>
+            <td class="text-end">{{ movement.quantity }}</td>
+            <td class="text-end text-nowrap">{% if movement.unit_price_minor %}{{ format_price(movement.unit_price_minor) }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
+            <td class="text-end text-nowrap">{{ format_price(movement.unit_cost_minor) }}</td>
+            <td class="text-end text-nowrap">
+                {% if movement.movement_type == 'sale' %}{{ format_price(movement.revenue_minor) }}
+                {% else %}<span class="text-danger">−{{ format_price(movement.cost_minor) }}</span>{% endif %}
+            </td>
+            <td>{% if movement.reason %}{{ reasons.get(movement.reason, movement.reason) }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+<p class="small text-secondary mt-2">Показаны последние {{ movements|length }} движений (не более 200).</p>
+{% else %}
+<div class="alert alert-light border">Движений пока нет.</div>
+{% endif %}
+{% endblock %}
