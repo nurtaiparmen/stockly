@@ -2,5 +2,6 @@
 
 from app.database import Base
 from app.models.catalog import Category, Product
+from app.models.inventory import Batch
 
-__all__ = ["Base", "Category", "Product"]
+__all__ = ["Base", "Batch", "Category", "Product"]

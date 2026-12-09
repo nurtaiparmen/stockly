@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+
+{% block title %}Партии{% endblock %}
+
+{% set status_labels = {"expired": "Просрочено", "critical": "Критично", "warning": "Скоро истекает", "ok": "В норме"} %}
+{% set status_badges = {"expired": "text-bg-danger", "critical": "text-bg-danger", "warning": "text-bg-warning", "ok": "text-bg-success"} %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">Партии товаров</h1>
+    <a class="btn btn-success" href="{{ url_for('batch_new') }}">Принять партию</a>
+</div>
+
+{% if success_message %}
+<div class="alert alert-success" role="alert">{{ success_message }}</div>
+{% endif %}
+
+<form class="row g-2 mb-3" method="get" action="{{ url_for('batch_list') }}">
+    <div class="col-md-3">
+        <select class="form-select" name="product_id" aria-label="Товар">
+            <option value="">Все товары</option>
+            {% for product in products %}
+            <option value="{{ product.id }}" {% if product.id == selected_product %}selected{% endif %}>{{ product.name }} ({{ product.sku }})</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-md-3">
+        <select class="form-select" name="status_filter" aria-label="Срок годности">
+            <option value="">Любой срок годности</option>
+            <option value="alert" {% if selected_status == 'alert' %}selected{% endif %}>Требуют внимания (красные)</option>
+            <option value="expired" {% if selected_status == 'expired' %}selected{% endif %}>Просрочено</option>
+            <option value="critical" {% if selected_status == 'critical' %}selected{% endif %}>Критично (до 3 дн.)</option>
+            <option value="warning" {% if selected_status == 'warning' %}selected{% endif %}>Скоро истекает (4–7 дн.)</option>
+            <option value="ok" {% if selected_status == 'ok' %}selected{% endif %}>В норме (более 7 дн.)</option>
+        </select>
+    </div>
+    <div class="col-md-2">
+        <input class="form-control" type="number" min="0" max="3650" name="within_days" value="{{ within_days }}"
+               placeholder="Истекает за, дн." aria-label="Истекает в течение, дней">
+    </div>
+    <div class="col-md-2">
+        <select class="form-select" name="stock" aria-label="Остаток">
+            <option value="in_stock" {% if selected_stock == 'in_stock' %}selected{% endif %}>С остатком</option>
+            <option value="all" {% if selected_stock == 'all' %}selected{% endif %}>Все партии</option>
+        </select>
+    </div>
+    <div class="col-md-2 d-grid">
+        <button class="btn btn-outline-success" type="submit">Найти</button>
+    </div>
+</form>
+
+<p class="small text-secondary">Порядок FEFO: сначала партии с самым ранним сроком годности. Сегодня: {{ today.strftime('%d.%m.%Y') }}.</p>
+
+{% if batches %}
+<div class="table-responsive bg-white rounded-3 shadow-sm">
+    <table class="table align-middle mb-0">
+        <thead>
+        <tr>
+            <th scope="col">Товар</th>
+            <th scope="col">Партия</th>
+            <th scope="col">Поступила</th>
+            <th scope="col">Годен до</th>
+            <th scope="col">Осталось</th>
+            <th scope="col">Статус</th>
+            <th scope="col" class="text-end">Остаток / получено</th>
+            <th scope="col" class="text-end">Себестоимость, ₸</th>
+        </tr>
+        </thead>
+        <tbody>
+        {% for batch in batches %}
+        {% set red = batch.is_red_alert and batch.quantity_on_hand > 0 %}
+        <tr class="{% if red %}table-danger{% endif %}" data-expiry-status="{{ batch.expiry_status }}">
+            <td>{{ batch.product_name }}<br><code class="small">{{ batch.product_sku }}</code></td>
+            <td>{% if batch.batch_code %}<code>{{ batch.batch_code }}</code>{% else %}<span class="text-secondary">—</span>{% endif %}</td>
+            <td class="text-nowrap">{{ batch.received_date.strftime('%d.%m.%Y') }}</td>
+            <td class="text-nowrap {% if red %}fw-semibold text-danger{% endif %}">{{ batch.expiration_date.strftime('%d.%m.%Y') }}</td>
+            <td class="text-nowrap">
+                {% if batch.days_left < 0 %}просрочено на {{ -batch.days_left }} дн.
+                {% elif batch.days_left == 0 %}истекает сегодня
+                {% else %}{{ batch.days_left }} дн.{% endif %}
+            </td>
+            <td>
+                <span class="badge {{ status_badges[batch.expiry_status] }}">{{ status_labels[batch.expiry_status] }}</span>
+                {% if batch.quantity_on_hand == 0 %}<span class="badge text-bg-secondary">Нет остатка</span>{% endif %}
+            </td>
+            <td class="text-end text-nowrap">{{ batch.quantity_on_hand }} / {{ batch.quantity_received }}</td>
+            <td class="text-end text-nowrap">{{ format_price(batch.unit_cost_minor) }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<div class="alert alert-light border">Партии не найдены.</div>
+{% endif %}
+{% endblock %}

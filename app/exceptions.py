@@ -45,3 +45,15 @@ class DuplicateBarcodeError(ConflictError):
 
 class UnknownCategoryError(BusinessRuleError):
     """A product refers to a category that does not exist."""
+
+
+class UnknownProductError(BusinessRuleError):
+    """A batch refers to a product that does not exist."""
+
+
+class InactiveProductError(BusinessRuleError):
+    """Stock cannot be received for a deactivated product."""
+
+
+class InvalidBatchDatesError(BusinessRuleError):
+    """The expiration date is earlier than the received date."""
