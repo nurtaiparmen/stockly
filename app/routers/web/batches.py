@@ -96,9 +96,14 @@ def batch_list(
 
 @router.get("/new", response_class=HTMLResponse, name="batch_new")
 def batch_new(
-    request: Request, db: Session = Depends(get_db), today: date = Depends(get_today)
+    request: Request,
+    product_id: str = "",
+    db: Session = Depends(get_db),
+    today: date = Depends(get_today),
 ) -> HTMLResponse:
-    return _render_form(request, db, BatchForm(received_date=today.isoformat()))
+    # `product_id` pre-selects the product (link from the product card); junk is ignored.
+    selected = product_id if product_id.isascii() and product_id.isdigit() and len(product_id) < 19 else ""
+    return _render_form(request, db, BatchForm(product_id=selected, received_date=today.isoformat()))
 
 
 @router.post("/new", response_class=HTMLResponse, name="batch_create")

@@ -8,6 +8,17 @@
     <a class="btn btn-success" href="{{ url_for('product_new') }}">Добавить товар</a>
 </div>
 
+<form class="row g-2 mb-3" method="get" action="{{ url_for('product_lookup') }}" id="lookup-form">
+    <div class="col-md-10">
+        <input class="form-control" type="search" name="code" autofocus
+               placeholder="Сканируйте штрихкод или введите артикул — откроется карточка товара"
+               aria-label="Быстрый поиск по штрихкоду или артикулу">
+    </div>
+    <div class="col-md-2 d-grid">
+        <button class="btn btn-success" type="submit">Открыть карточку</button>
+    </div>
+</form>
+
 {% if success_message %}
 <div class="alert alert-success" role="alert">{{ success_message }}</div>
 {% endif %}
@@ -57,7 +68,7 @@
         <tr>
             <td><code>{{ product.sku }}</code></td>
             <td>{% if product.barcode %}<code>{{ product.barcode }}</code>{% else %}<span class="text-secondary">—</span>{% endif %}</td>
-            <td>{{ product.name }}</td>
+            <td><a href="{{ url_for('product_card', product_id=product.id) }}">{{ product.name }}</a></td>
             <td>{{ product.category.name }}</td>
             <td class="text-end text-nowrap">{{ format_price(product.price_minor) }}</td>
             <td class="text-end text-nowrap">{% if product.market_price_minor is not none %}{{ format_price(product.market_price_minor) }}{% else %}<span class="text-secondary">—</span>{% endif %}</td>
@@ -69,6 +80,8 @@
                 {% endif %}
             </td>
             <td class="text-end">
+                <a class="btn btn-sm btn-outline-success"
+                   href="{{ url_for('product_card', product_id=product.id) }}">Карточка</a>
                 <a class="btn btn-sm btn-outline-secondary"
                    href="{{ url_for('product_edit', product_id=product.id) }}">Изменить</a>
             </td>

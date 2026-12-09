@@ -174,6 +174,21 @@ def list_products(
     return list(db.scalars(query.offset(offset)))
 
 
+def find_product_by_code(db: Session, code: str) -> Product | None:
+    """Exact lookup for a scanner or a typed code: barcode (spaces ignored) first, then SKU.
+
+    Includes inactive products, so an old barcode still opens its product card.
+    """
+    compact = "".join(code.split())
+    if not compact:
+        return None
+    if compact.isascii() and compact.isdigit():
+        product = db.scalar(select(Product).where(Product.barcode == compact))
+        if product is not None:
+            return product
+    return db.scalar(select(Product).where(Product.sku == compact.upper()))
+
+
 def create_product(db: Session, data: ProductCreate) -> Product:
     _ensure_sku_free(db, data.sku)
     _ensure_barcode_free(db, data.barcode)

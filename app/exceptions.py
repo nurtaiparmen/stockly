@@ -69,3 +69,21 @@ class BatchNotExpiredError(BusinessRuleError):
     """A write-off with reason "expired" was requested for a batch that is not expired yet."""
 
     code = "batch_not_expired"
+
+
+class PriceBelowCostError(BusinessRuleError):
+    """A new price is below the unit cost of the earliest sellable batch and was not confirmed."""
+
+    code = "price_below_cost"
+
+
+class SuggestionChangedError(ConflictError):
+    """The price suggestion being applied is no longer the current suggestion."""
+
+    code = "suggestion_changed"
+
+
+class NoPriceChangeSuggestedError(ConflictError):
+    """There is no price change to apply: the current suggestion is to keep the price."""
+
+    code = "no_price_change"

@@ -213,17 +213,20 @@ def record_write_off(
     quantity: int | None = None,
     reason: str | None = DEFAULT_WRITE_OFF_REASON,
     today: date | None = None,
+    product_id: int | None = None,
 ) -> MovementView:
     """Write off units of one batch (default: everything on hand).
 
     The reason "expired" is only accepted for a batch that is actually expired
     (`expiration_date < today`); other reasons (e.g. "damaged") work for any batch.
+    With `product_id`, the batch must belong to that product (NotFoundError otherwise),
+    so a product page can never write off another product's batch.
     """
     today = _resolve_today(today)
     try:
         batch = db.scalar(select(Batch).options(joinedload(Batch.product)).where(Batch.id == batch_id))
-        if batch is None:
-            raise NotFoundError(f"Batch {batch_id} not found")
+        if batch is None or (product_id is not None and batch.product_id != product_id):
+            raise NotFoundError(f"Batch {batch_id} not found" + (f" for product {product_id}" if product_id else ""))
         if quantity is None:
             quantity = batch.quantity_on_hand
             if quantity == 0:
