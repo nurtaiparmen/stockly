@@ -99,7 +99,16 @@
         </tbody>
     </table>
 </div>
+{% elif missing_barcode %}
+<div class="alert alert-warning" role="status" id="barcode-not-found">
+    <p class="mb-2">Товар со штрихкодом <strong class="text-nowrap">{{ missing_barcode }}</strong> не найден в этом магазине.</p>
+    <a class="btn btn-success" id="add-scanned-product"
+       href="{{ url_for('product_new').include_query_params(barcode=missing_barcode) }}">Добавить товар с этим штрихкодом</a>
+</div>
 {% else %}
-<div class="alert alert-light border">Товары не найдены.</div>
+<div class="alert alert-light border" id="nothing-found">
+    Товары не найдены.
+    {% if q %}<a class="alert-link ms-1" href="{{ url_for('product_new') }}">Добавить товар</a>{% endif %}
+</div>
 {% endif %}
 {% endblock %}

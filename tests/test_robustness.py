@@ -101,7 +101,7 @@ def test_api_records_that_do_not_exist_are_json_404(client: TestClient, path: st
     assert response.status_code == 404 and response.json()["error"] == "not_found"
 
 
-@pytest.mark.parametrize("code", ["4870000000000", "NO-SUCH-SKU", "  ", "", "молоко"])
+@pytest.mark.parametrize("code", ["NO-SUCH-SKU", "  ", "", "молоко"])
 def test_an_unknown_barcode_or_sku_falls_back_to_the_list_search(client: TestClient, code: str) -> None:
     response = client.get("/products/lookup", params={"code": code}, follow_redirects=False)
 

@@ -2,20 +2,30 @@
  *
  * Inventory and prices must always be live, so:
  *   - non-GET requests (sales, write-offs, prices, batch receipts) are never touched;
- *   - /api/ responses and HTML pages are never cached: pages go to the network, and only when the
- *     network is down an offline notice is shown instead (no stale stock or prices, ever);
- *   - only static files under /static/ are cached (stale-while-revalidate).
+ *   - /api/ responses and HTML pages are never cached: pages go to the network;
+ *   - only static files under /static/ are cached.
+ *
+ * Slow or missing network (a phone in a back room, Render waking up a sleeping server):
+ *   - a page that does not answer within NAVIGATION_TIMEOUT_MS gets the "Подключаемся к серверу…" page
+ *     (/static/offline.html) instead of a blank screen; that page checks /api/v1/health every few
+ *     seconds and reloads itself as soon as the server answers;
+ *   - the reload of that same address then waits for the server as long as it takes (no second timeout),
+ *     so a page that is simply slow still opens instead of looping;
+ *   - with no network at all the same page says so and reloads when the connection comes back.
  *
  * Updates: the server replaces __BUILD_VERSION__ below with a hash of every static file and of this
- * script (see routers/web/pwa.py). A new deploy therefore changes this file, so browsers install the
- * new worker, which precaches fresh copies (bypassing the HTTP cache), and on activation deletes the
- * previous version's cache. Nothing has to be bumped by hand.
+ * script (see app/assets.py). Pages link static files as /static/...?v=<that hash>, so a deploy changes
+ * every address: the new files are fetched (never an old copy), the new worker is installed, it
+ * precaches the new files and on activation deletes the previous version's cache.
  */
+const VERSION = "__BUILD_VERSION__";
 const CACHE_PREFIX = "stockly-static-";
-const CACHE_NAME = CACHE_PREFIX + "__BUILD_VERSION__";
+const CACHE_NAME = CACHE_PREFIX + VERSION;
 const OFFLINE_URL = "/static/offline.html";
-const PRECACHE_URLS = [
-  OFFLINE_URL,
+const NAVIGATION_TIMEOUT_MS = 10000;
+const PATIENT_FOR_MS = 2 * 60 * 1000;
+// Files every page links, precached under the exact versioned address the pages use.
+const VERSIONED_URLS = [
   "/static/css/app.css",
   "/static/js/pwa.js",
   "/static/js/scanner.js",
@@ -23,7 +33,11 @@ const PRECACHE_URLS = [
   "/static/vendor/bootstrap/bootstrap.bundle.min.js",
   "/static/icons/icon.svg",
   "/static/icons/icon-192.png",
-];
+].map((url) => url + "?v=" + VERSION);
+const PRECACHE_URLS = [OFFLINE_URL, ...VERSIONED_URLS];
+
+// Addresses whose page timed out recently: their next load waits for the server without a timeout.
+const patientUntil = new Map();
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -56,33 +70,70 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (url.pathname.startsWith("/static/")) {
-    event.respondWith(staleWhileRevalidate(event, request));
+    event.respondWith(staticFile(event, request, url));
   }
   // Anything else (manifest, sw.js, ...) uses the browser's normal behaviour.
 });
 
+async function offlinePage() {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(OFFLINE_URL);
+  if (cached) return cached;
+  return new Response(
+    '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
+      "<title>Нет соединения — Stockly</title><p>Нет соединения с сервером. Обновите страницу.</p></html>",
+    { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
+  );
+}
+
 async function pageFromNetwork(request) {
+  const network = fetch(request);
+  const key = request.url;
+  if ((patientUntil.get(key) || 0) > Date.now()) {
+    // The server already kept us waiting once: this time wait as long as it takes.
+    patientUntil.delete(key);
+    try {
+      return await network;
+    } catch (error) {
+      return offlinePage();
+    }
+  }
+  let timer;
+  const timedOut = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), NAVIGATION_TIMEOUT_MS);
+  });
   try {
-    return await fetch(request);
+    const response = await Promise.race([network, timedOut]);
+    if (response) return response;
+    patientUntil.set(key, Date.now() + PATIENT_FOR_MS);
+    network.catch(() => undefined); // the late answer (or failure) is simply dropped
+    return offlinePage();
   } catch (error) {
-    const cache = await caches.open(CACHE_NAME);
-    return (await cache.match(OFFLINE_URL)) || Response.error();
+    return offlinePage(); // no network at all
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-async function staleWhileRevalidate(event, request) {
+async function staticFile(event, request, url) {
   const cache = await caches.open(CACHE_NAME);
-  const cached = await cache.match(request);
-  // cache: "no-cache" revalidates with the server (a cheap 304 when nothing changed).
-  const fromNetwork = fetch(request, { cache: "no-cache" }).then((response) => {
+  if (url.searchParams.get("v") === VERSION) {
+    // A versioned address never changes: cache first.
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    const response = await fetch(request);
     if (response.ok && response.type === "basic") {
-      cache.put(request, response.clone());
+      event.waitUntil(cache.put(request, response.clone()));
     }
     return response;
-  });
-  if (cached) {
-    event.waitUntil(fromNetwork.catch(() => undefined));
-    return cached;
   }
-  return fromNetwork;
+  // Anything else (another version, no version, the offline page): the network decides, the cache is
+  // only a fallback when offline. cache: "no-cache" revalidates (a cheap 304 when nothing changed).
+  try {
+    return await fetch(request, { cache: "no-cache" });
+  } catch (error) {
+    const cached = await cache.match(request, { ignoreSearch: true });
+    if (cached) return cached;
+    throw error;
+  }
 }

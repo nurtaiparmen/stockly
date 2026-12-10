@@ -7,9 +7,9 @@
     <meta name="theme-color" content="#198754">
     <meta name="robots" content="noindex">
     <link rel="manifest" href="{{ url_for('pwa_manifest') }}">
-    <link rel="icon" href="{{ url_for('static', path='icons/icon.svg') }}" type="image/svg+xml">
-    <link rel="apple-touch-icon" href="{{ url_for('static', path='icons/apple-touch-icon.png') }}">
-    <link rel="stylesheet" href="{{ url_for('static', path='vendor/bootstrap/bootstrap.min.css') }}">
+    <link rel="icon" href="{{ static_url('icons/icon.svg') }}" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="{{ static_url('icons/apple-touch-icon.png') }}">
+    <link rel="stylesheet" href="{{ static_url('vendor/bootstrap/bootstrap.min.css') }}">
 </head>
 <body class="bg-body-tertiary d-flex align-items-center min-vh-100">
 <main class="container" style="max-width: 24rem;">

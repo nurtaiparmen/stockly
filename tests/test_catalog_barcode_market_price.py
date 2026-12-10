@@ -492,7 +492,7 @@ def test_web_search_finds_product_by_barcode(client: TestClient) -> None:
     assert "KEFIR-1" in page
     assert "MILK-1" not in page
     assert "Название, артикул или штрихкод" in page
-    assert "Товары не найдены" in client.get("/products", params={"q": "00000000"}).text
+    assert "Товар со штрихкодом" in client.get("/products", params={"q": "00000000"}).text  # offers to add it
 
 
 # --- Existing databases ---

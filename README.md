@@ -129,18 +129,42 @@ The free Render plan sleeps after about 15 minutes without requests (the first r
 Stockly is a PWA: open it in Chrome (Android) or Safari (iPhone) and choose
 "Установить приложение" / "На экран «Домой»". Next to every lookup bar there is a
 "Сканировать штрихкод" button (in the green header on other pages): point the camera at the
-barcode and an exact match opens the product card, anything else shows the search results.
-On the product form the scan only fills the barcode field.
+barcode and an exact match opens the product card. A barcode the store does not have shows
+«Товар со штрихкодом … не найден» with **«Добавить товар с этим штрихкодом»**, which opens the
+new-product form with the barcode already filled in. On the product form the scan only fills the barcode field.
+If the camera cannot start (no permission, no camera, camera busy) the scanner says why and offers
+«Попробовать снова» and «Ввести вручную или USB-сканером».
+
+On a phone the product card starts with «Продать» / «Списать» buttons that jump to those forms
+(the cursor lands in the first field), and «Продажи и списания» shows the last 50 movements with
+«Показать ещё» (up to 200). All pages were checked at 360-430 px: no sideways scrolling, buttons and
+fields at least 44 px tall on touch screens.
 
 **HTTPS is required on phones.** Browsers give camera access and allow installing only on
 `https://` addresses or on `localhost`. A phone opening `http://192.168.x.x:8000` gets a clear
 message and can still type the code or use a USB/Bluetooth scanner. For the pilot, serve Stockly
 over HTTPS (a certificate for the store's address, or an HTTPS tunnel/reverse proxy in front of uvicorn).
 
-Data is never cached on the phone: pages and `/api/` always come from the server, sales,
-write-offs and prices are never intercepted, and without a network the app shows "Нет соединения
-с сервером" instead of old stock or prices. Only static files (CSS, JS, icons) are cached; after
-changing them nothing has to be bumped by hand: the server puts a hash of every static file into `/sw.js`, so each deploy gives phones a new service worker, which fetches fresh copies (bypassing the HTTP cache) and deletes the previous version's cache. `/sw.js` and `/manifest.json` are always sent with `Cache-Control: no-cache`.
+**Data is never cached on the phone:** pages and `/api/` always come from the server, sales,
+write-offs and prices are never intercepted, and old stock or prices are never shown.
+
+**After a deploy phones get the new interface at once** (nothing to bump by hand):
+
+- every page links static files as `/static/...?v=<build version>`, a hash of every static file and
+  of the service worker (`app/assets.py`); a deploy that changes any of them changes every address,
+  so neither the browser nor the service worker can reuse an old script or stylesheet;
+- the current version is sent with `Cache-Control: public, max-age=31536000, immutable`; anything else
+  (no version, an old version, the offline page) with `no-cache` (re-checked every time, a cheap 304);
+- `/sw.js` and `/manifest.json` are `no-cache`; each deploy gives phones a new service worker, which
+  precaches the new files and deletes the previous version's cache.
+
+**Slow or no connection, no blank screen:** if a page does not answer within **10 seconds**
+(weak signal, or a free Render instance waking up, which can take about a minute), the app shows
+«Нет соединения с сервером — Подключаемся к серверу…»; it checks `/api/v1/health` every 3 seconds and
+opens the page by itself as soon as the server answers (that second load waits without a time limit,
+so a page that is merely slow still opens). With no network at all it says «Нет подключения к
+интернету» and reopens the page when the connection comes back. This page is self-contained
+(`app/static/offline.html`, no other files needed).
 
 The camera decoder is html5-qrcode 2.3.8 (Apache-2.0, vendored in `app/static/vendor/html5-qrcode/`,
 loaded only when the scanner opens); it uses the browser's native BarcodeDetector where available.
@@ -299,6 +323,7 @@ app/
   config.py        settings (env-driven dataclass)
   seed.py          demo data, reset and store list: python -m app.seed
   errors.py        error answers: Russian pages outside /api/, JSON in the API
+  assets.py        versioned static addresses and their caching headers (build version)
   database.py      engine (SQLite or PostgreSQL), sessions, Base, init_db
   auth.py          optional sign-in: owner (STOCKLY_PASSWORD) or one store (its login)
   migrations.py    upgrade of older databases (stores, store sign-in columns), default store

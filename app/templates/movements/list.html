@@ -99,7 +99,7 @@
     </div>
 </div>
 
-<h2 class="h5 mb-3">История движений</h2>
+<h2 class="h5 mb-3" id="history">История движений</h2>
 <form class="row g-2 mb-3" method="get" action="{{ url_for('movement_list') }}">
     <div class="col-md-5">
         <select class="form-select" name="product_id" aria-label="Товар">
@@ -163,7 +163,12 @@
         </tbody>
     </table>
 </div>
-<p class="small text-secondary mt-2">Показаны последние {{ movements|length }} движений (не более 200).</p>
+<p class="small text-secondary mt-2 mb-2" id="history-count">Показаны последние {{ movements|length }} движений{% if not more_history_url %} (не более {{ history_limit }}){% endif %}.</p>
+{% if more_history_url %}
+<div class="d-grid d-sm-block mb-3">
+    <a class="btn btn-outline-secondary" id="history-more" href="{{ more_history_url }}#history">Показать ещё</a>
+</div>
+{% endif %}
 {% else %}
 <div class="alert alert-light border">Движений пока нет.</div>
 {% endif %}

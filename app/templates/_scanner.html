@@ -22,7 +22,7 @@
 
 {% macro scanner_modal() %}
 <div class="modal fade" id="scanner-modal" tabindex="-1" aria-labelledby="scanner-modal-title" aria-hidden="true"
-     data-library-url="{{ url_for('static', path='vendor/html5-qrcode/html5-qrcode.min.js') }}">
+     data-library-url="{{ static_url('vendor/html5-qrcode/html5-qrcode.min.js') }}">
     <div class="modal-dialog modal-dialog-centered modal-fullscreen-sm-down">
         <div class="modal-content">
             <div class="modal-header">
@@ -36,8 +36,11 @@
                 </p>
                 <div class="alert alert-warning mt-3 mb-0 d-none" role="alert" id="scanner-error"></div>
             </div>
-            <div class="modal-footer flex-nowrap">
-                <button type="button" class="btn btn-outline-secondary w-100" id="scanner-manual">
+            <div class="modal-footer flex-column flex-sm-row flex-sm-nowrap gap-2">
+                <button type="button" class="btn btn-success w-100 m-0 d-none" id="scanner-retry">
+                    Попробовать снова
+                </button>
+                <button type="button" class="btn btn-outline-secondary w-100 m-0" id="scanner-manual">
                     Ввести вручную или USB-сканером
                 </button>
             </div>

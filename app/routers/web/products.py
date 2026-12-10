@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from app.dependencies import get_db
 from app.exceptions import DuplicateBarcodeError, DuplicateSkuError, NotFoundError, UnknownCategoryError
 from app.routers.web.forms import FIELD_MESSAGES, ProductForm
-from app.schemas.catalog import MAX_DB_ID, ProductCreate, ProductUpdate
+from app.schemas.catalog import MAX_DB_ID, ProductCreate, ProductUpdate, normalize_barcode
+from app.schemas.text import strip_control_characters
 from app.services import catalog as catalog_service
 from app.services.money import format_minor
 from app.templating import templates
@@ -104,11 +105,12 @@ def product_list(
         int(category_id) if category_id.isdecimal() and len(category_id) < 19 else None
     )
     selected_status = status_filter if status_filter in ("active", "inactive", "all") else "active"
+    products = catalog_service.list_products(db, q=q, category_id=selected_category, status=selected_status)
     context = {
         "active_page": "products",
-        "products": catalog_service.list_products(
-            db, q=q, category_id=selected_category, status=selected_status
-        ),
+        "products": products,
+        # A scanned (or typed) barcode nobody has: offer to add the product with it right away.
+        "missing_barcode": None if products else _barcode_or_none(q),
         "categories": catalog_service.list_categories(db),
         "q": q,
         "selected_category": selected_category,
@@ -119,9 +121,18 @@ def product_list(
     return templates.TemplateResponse(request, "products/list.html", context)
 
 
+def _barcode_or_none(text: str) -> str | None:
+    """The barcode in `text` (spaces and control characters ignored), or None if it is not one."""
+    try:
+        return normalize_barcode(strip_control_characters(text[:64]))
+    except ValueError:
+        return None
+
+
 @router.get("/new", response_class=HTMLResponse, name="product_new")
-def product_new(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
-    return _render_form(request, db, ProductForm())
+def product_new(request: Request, barcode: str = "", db: Session = Depends(get_db)) -> HTMLResponse:
+    """`?barcode=` pre-fills the barcode (from "Добавить товар с этим штрихкодом" after a scan)."""
+    return _render_form(request, db, ProductForm(barcode=_barcode_or_none(barcode) or ""))
 
 
 @router.post("/new", response_class=HTMLResponse, name="product_create")

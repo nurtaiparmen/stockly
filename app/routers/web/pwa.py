@@ -3,17 +3,13 @@
 The service worker must live at `/sw.js` (not under `/static/`) so that its scope covers the whole site.
 """
 
-import hashlib
-from functools import cache
-from pathlib import Path
-
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
+from app.assets import SERVICE_WORKER_FILE, build_version
+
 router = APIRouter()
 
-SERVICE_WORKER_FILE = Path(__file__).resolve().parents[2] / "pwa" / "sw.js"
-STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
 VERSION_PLACEHOLDER = "__BUILD_VERSION__"
 
 THEME_COLOR = "#198754"  # Bootstrap "success", the navbar colour
@@ -53,17 +49,6 @@ def manifest(request: Request) -> JSONResponse:
         ],
     }
     return JSONResponse(content, media_type="application/manifest+json", headers=NO_CACHE_HEADERS)
-
-
-@cache
-def build_version() -> str:
-    """Short hash of the service worker and every static file: it changes whenever a deploy changes any of them."""
-    digest = hashlib.sha256()
-    files = [SERVICE_WORKER_FILE, *sorted(path for path in STATIC_DIR.rglob("*") if path.is_file())]
-    for path in files:
-        digest.update(path.name.encode())
-        digest.update(path.read_bytes())
-    return digest.hexdigest()[:12]
 
 
 @router.get("/sw.js", name="pwa_service_worker")

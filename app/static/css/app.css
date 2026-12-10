@@ -109,6 +109,26 @@ code {
         padding-top: 0.15rem;
     }
 
+    /* The whole row of a checkbox is the tap target, not only the 22 px box. */
+    .form-check {
+        min-height: 2.75rem;
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+    }
+
+    .form-check-label {
+        flex: 1;
+        padding-top: 0.6rem;
+        padding-bottom: 0.6rem;
+    }
+
+    /* Small stand-alone links ("Показать все партии", "Только с остатком"). */
+    .tap-link {
+        display: inline-block;
+        padding: 0.6rem 0;
+    }
+
     .navbar-nav .nav-link {
         padding-top: 0.7rem;
         padding-bottom: 0.7rem;
@@ -217,4 +237,10 @@ code {
     font-size: .85rem;
     font-weight: 500;
     padding: .4rem .7rem;
+}
+
+/* Phone: the card's «Продать» / «Списать» jump to their forms; keep the form title below the navbar. */
+#sale-form,
+#write-off-form {
+    scroll-margin-top: 0.75rem;
 }

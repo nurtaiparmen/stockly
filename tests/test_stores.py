@@ -544,10 +544,12 @@ def test_a_code_only_the_other_store_knows_is_not_found(client: TestClient, stor
 
     scan = client.get("/products/lookup", params={"code": "4600000000019"}, follow_redirects=False)
 
-    # No exact match here, so the scanner falls back to the list search - which finds nothing.
+    # No exact match here, so the scanner falls back to the list search - which finds nothing,
+    # and offers to add the product to THIS store.
     assert urlsplit(scan.headers["location"]).path == "/products"
     result = client.get(scan.headers["location"])
-    assert "Только у Б" not in result.text and "Товары не найдены" in result.text
+    assert "Только у Б" not in result.text
+    assert "Товар со штрихкодом" in result.text and "/products/new?barcode=4600000000019" in result.text
 
 
 def test_product_cards_and_forms_of_another_store_are_not_found(client: TestClient, store_b: Store) -> None:

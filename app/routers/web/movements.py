@@ -24,7 +24,8 @@ from app.templating import templates
 
 router = APIRouter(prefix="/movements")
 
-HISTORY_LIMIT = 200
+HISTORY_LIMIT = 200  # the most the history ever shows
+HISTORY_STEP = 50  # shown at first and added by «Показать ещё» (a phone page stays short)
 MOVEMENT_TYPES = ("sale", "write_off")
 SUCCESS_MESSAGES = {
     "sale": "Продажа проведена.",
@@ -35,6 +36,12 @@ SUCCESS_MESSAGES = {
 
 def _digits(value: str, max_length: int = 18) -> int | None:
     return int(value) if value.isascii() and value.isdigit() and len(value) <= max_length else None
+
+
+def _history_size(value: str) -> int:
+    """How many history rows to show: HISTORY_STEP by default, then up to HISTORY_LIMIT in steps."""
+    wanted = _digits(value, max_length=6) or HISTORY_STEP
+    return max(HISTORY_STEP, min(HISTORY_LIMIT, wanted))
 
 
 def _render(
@@ -48,21 +55,34 @@ def _render(
     write_off_errors: dict[str, str] | None = None,
     product_id: str = "",
     movement_type: str = "",
+    show: str = "",
     success_message: str | None = None,
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     # Filter values come from the address bar, so anything unexpected means "no filter".
     selected_product = _digits(product_id)
     selected_type = movement_type if movement_type in MOVEMENT_TYPES else ""
+    shown = _history_size(show)
+    history = movement_service.list_movements(
+        db,
+        product_id=selected_product,
+        movement_type=selected_type or None,  # type: ignore[arg-type]
+        limit=shown + 1,  # one extra row tells whether «Показать ещё» has anything to show
+    )
+    more = len(history) > shown and shown < HISTORY_LIMIT
     context = {
         "active_page": "movements",
         "today": today,
-        "movements": movement_service.list_movements(
-            db,
-            product_id=selected_product,
-            movement_type=selected_type or None,  # type: ignore[arg-type]
-            limit=HISTORY_LIMIT,
+        "movements": history[:shown],
+        "more_history_url": (
+            request.url_for("movement_list").include_query_params(
+                **{k: v for k, v in (("product_id", product_id), ("movement_type", selected_type)) if v},
+                show=min(shown + HISTORY_STEP, HISTORY_LIMIT),
+            )
+            if more
+            else None
         ),
+        "history_limit": HISTORY_LIMIT,
         "all_products": catalog_service.list_products(db, status="all"),
         "active_products": catalog_service.list_products(db, status="active"),
         "batches": inventory_service.list_batches(db, today, in_stock_only=True),
@@ -90,6 +110,7 @@ def movement_list(
     request: Request,
     product_id: str = "",
     movement_type: str = "",
+    show: str = "",
     msg: str = "",
     n: str = "",
     units: str = "",
@@ -106,7 +127,7 @@ def movement_list(
                 f"убыток по себестоимости — {format_minor(loss_minor)} ₸."  # type: ignore[arg-type]
             )
     return _render(
-        request, db, today, product_id=product_id, movement_type=movement_type, success_message=message
+        request, db, today, product_id=product_id, movement_type=movement_type, show=show, success_message=message
     )
 
 

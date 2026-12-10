@@ -4,17 +4,114 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#198754">
+    <meta name="robots" content="noindex">
     <title>Нет соединения — Stockly</title>
-    <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/static/vendor/bootstrap/bootstrap.min.css">
+    <!-- Self-contained on purpose: shown by the service worker when the server cannot be reached,
+         so it must not depend on any other file (styles, scripts or icons). -->
+    <style>
+        :root { color-scheme: light; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+            padding: max(1.5rem, env(safe-area-inset-top)) 1.25rem max(1.5rem, env(safe-area-inset-bottom));
+            background: #f8f9fa; color: #212529;
+            font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        }
+        main { width: 100%; max-width: 30rem; }
+        .logo {
+            width: 56px; height: 56px; border-radius: 14px; background: #198754; color: #fff;
+            display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.5rem;
+            margin-bottom: 1rem;
+        }
+        h1 { font-size: 1.35rem; margin: 0 0 .5rem; }
+        p { margin: 0 0 .75rem; }
+        .muted { color: #6c757d; font-size: .9rem; }
+        .status { display: flex; align-items: center; gap: .6rem; margin: 1rem 0 1.25rem; color: #146c43; }
+        .spinner {
+            width: 1.1rem; height: 1.1rem; border-radius: 50%; flex: none;
+            border: .18rem solid #a3cfbb; border-top-color: #198754; animation: spin 1s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+        button {
+            width: 100%; min-height: 48px; border: 0; border-radius: .5rem; background: #198754; color: #fff;
+            font: inherit; font-size: 1.1rem; cursor: pointer;
+        }
+        button:focus-visible { outline: 3px solid #75b798; outline-offset: 2px; }
+    </style>
 </head>
-<body class="bg-body-tertiary">
-<main class="container py-5" style="max-width: 32rem;" id="offline-page">
-    <img src="/static/icons/icon.svg" width="64" height="64" alt="" class="mb-3">
-    <h1 class="h4">Нет соединения с сервером</h1>
-    <p>Stockly показывает остатки, сроки и цены только в реальном времени, поэтому без сети страница не открывается.</p>
-    <p class="text-secondary small">Проверьте Wi-Fi или мобильный интернет и попробуйте ещё раз. Продажи и списания, начатые без сети, не проводятся.</p>
-    <button class="btn btn-success btn-lg w-100" type="button" onclick="window.location.reload()">Обновить</button>
+<body>
+<main id="offline-page" data-mode="server">
+    <div class="logo" aria-hidden="true">S</div>
+    <h1 id="offline-title">Нет соединения с сервером</h1>
+    <p id="offline-text">Сервер не ответил вовремя. Если Stockly давно не открывали, сервер просыпается — это может занять до минуты.</p>
+    <div class="status" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="offline-status">Подключаемся к серверу…</span>
+    </div>
+    <button type="button" id="offline-retry">Обновить</button>
+    <p class="muted" style="margin-top: 1rem;">
+        Остатки, сроки и цены показываются только в реальном времени, поэтому без связи страница не открывается.
+        Продажи и списания, начатые без сети, не проводятся.
+    </p>
 </main>
+<script>
+    (function () {
+        "use strict";
+        var HEALTH_URL = "/api/v1/health";
+        var CHECK_EVERY_MS = 3000;
+        var page = document.getElementById("offline-page");
+        var title = document.getElementById("offline-title");
+        var text = document.getElementById("offline-text");
+        var status = document.getElementById("offline-status");
+        // Opened directly at its own address: go to the start page once the server answers.
+        var standalone = location.pathname === "/static/offline.html";
+        var reloading = false;
+
+        function showMode() {
+            if (navigator.onLine === false) {
+                page.dataset.mode = "offline";
+                title.textContent = "Нет подключения к интернету";
+                text.textContent = "Проверьте Wi-Fi или мобильный интернет. Страница откроется сама, когда связь появится.";
+                status.textContent = "Ждём подключения…";
+            } else {
+                page.dataset.mode = "server";
+                title.textContent = "Нет соединения с сервером";
+                text.textContent = "Сервер не ответил вовремя. Если Stockly давно не открывали, сервер просыпается — это может занять до минуты.";
+                status.textContent = "Подключаемся к серверу…";
+            }
+        }
+
+        function openPage() {
+            if (reloading) return;
+            reloading = true;
+            status.textContent = "Сервер ответил, открываем…";
+            if (standalone) {
+                location.replace("/");
+            } else {
+                location.reload();
+            }
+        }
+
+        function check() {
+            if (reloading || navigator.onLine === false) return;
+            fetch(HEALTH_URL, {cache: "no-store"}).then(function (response) {
+                if (response.ok) openPage();
+            }).catch(function () { /* still unreachable: try again later */ });
+        }
+
+        document.getElementById("offline-retry").addEventListener("click", function () {
+            if (standalone) {
+                location.replace("/");
+            } else {
+                location.reload();
+            }
+        });
+        window.addEventListener("online", function () { showMode(); check(); });
+        window.addEventListener("offline", showMode);
+        showMode();
+        setInterval(check, CHECK_EVERY_MS);
+    })();
+</script>
 </body>
 </html>

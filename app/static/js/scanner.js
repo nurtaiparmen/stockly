@@ -34,6 +34,9 @@
     var statusEl = document.getElementById("scanner-status");
     var errorEl = document.getElementById("scanner-error");
     var manualBtn = document.getElementById("scanner-manual");
+    var retryBtn = document.getElementById("scanner-retry");
+    // Problems a second attempt can fix (permission given meanwhile, camera freed, network back).
+    var RETRYABLE = {denied: true, noCamera: true, busy: true, loadFailed: true, generic: true};
 
     var state = {target: null, submit: false, scanner: null, handled: false, open: false, focusTarget: false};
     var libraryPromise = null;
@@ -64,6 +67,9 @@
         errorEl.dataset.reason = key;
         errorEl.classList.remove("d-none");
         statusEl.classList.add("d-none");
+        if (retryBtn) {
+            retryBtn.classList.toggle("d-none", !RETRYABLE[key]);
+        }
     }
 
     function resetUi() {
@@ -72,6 +78,9 @@
         errorEl.classList.add("d-none");
         statusEl.textContent = STATUS_STARTING;
         statusEl.classList.remove("d-none");
+        if (retryBtn) {
+            retryBtn.classList.add("d-none");
+        }
     }
 
     function loadLibrary() {
@@ -229,6 +238,18 @@
         }
         state.focusTarget = false;
     });
+
+    if (retryBtn) {
+        retryBtn.addEventListener("click", function () {
+            if (!state.open) {
+                return;
+            }
+            stopScanner().then(function () {
+                resetUi();
+                startScanner();
+            });
+        });
+    }
 
     manualBtn.addEventListener("click", function () {
         state.focusTarget = true;

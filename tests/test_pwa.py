@@ -165,23 +165,26 @@ def test_service_worker_caches_only_static_files(client: TestClient) -> None:
 
     # Exactly one place writes to the cache, and it is only used for /static/ requests.
     assert sw.count("cache.put(") == 1
-    assert sw.count("respondWith(staleWhileRevalidate(") == 1
-    assert re.search(r'startsWith\("/static/"\)\) \{\s+event\.respondWith\(staleWhileRevalidate\(event, request\)\)', sw)
-    # Pages always come from the network; the cache only supplies the offline notice.
+    assert sw.count("respondWith(staticFile(") == 1
+    assert re.search(r'startsWith\("/static/"\)\) \{\s+event\.respondWith\(staticFile\(event, request, url\)\)', sw)
+    # Pages always come from the network; the cache only supplies the offline / "connecting" notice.
     page_handler = sw.split("async function pageFromNetwork", 1)[1].split("\n}\n", 1)[0]
-    assert "return await fetch(request);" in page_handler
-    assert "cache.match(OFFLINE_URL)" in page_handler
-    assert "cache.put" not in page_handler
+    assert "const network = fetch(request);" in page_handler
+    assert "return offlinePage();" in page_handler
+    assert "cache.put" not in page_handler and "caches.open" not in page_handler
+    offline_handler = sw.split("async function offlinePage", 1)[1].split("\n}\n", 1)[0]
+    assert "cache.match(OFFLINE_URL)" in offline_handler
 
 
 def test_service_worker_precaches_only_existing_static_files(client: TestClient) -> None:
     sw = _service_worker(client)
 
     offline_url = re.search(r'const OFFLINE_URL = "([^"]+)";', sw).group(1)
-    block = re.search(r"const PRECACHE_URLS = \[(.*?)\];", sw, re.S).group(1)
+    version = re.search(r'const VERSION = "([0-9a-f]{12})";', sw).group(1)
+    block = re.search(r"const VERSIONED_URLS = \[(.*?)\]\.map", sw, re.S).group(1)
     urls = re.findall(r'"([^"]+)"', block)
-    assert "OFFLINE_URL" in block and urls
-    for url in [offline_url, *urls]:
+    assert "const PRECACHE_URLS = [OFFLINE_URL, ...VERSIONED_URLS];" in sw and urls
+    for url in [offline_url, *(f"{url}?v={version}" for url in urls)]:
         assert url.startswith("/static/"), url
         assert client.get(url).status_code == 200, url
 
@@ -214,7 +217,7 @@ def test_pages_link_the_manifest_and_mobile_tags(client: TestClient, product_id:
     assert _attr(_tag(page, r'name="apple-mobile-web-app-title"'), "content") == "Stockly"
     assert 'rel="apple-touch-icon"' in page
     # Service worker registration script, pointing at the root-scoped worker.
-    assert _attr(_tag(page, r'src="/static/js/pwa\.js"'), "data-sw-url") == "/sw.js"
+    assert _attr(_tag(page, r'src="/static/js/pwa\.js\?v=[0-9a-f]{12}"'), "data-sw-url") == "/sw.js"
     # Scanner script loads after Bootstrap (it uses bootstrap.Modal); the modal is on the page exactly once.
     assert page.index("bootstrap.bundle.min.js") < page.index("/static/js/scanner.js")
     assert page.count('id="scanner-modal"') == 1
@@ -251,7 +254,7 @@ def test_scanner_library_is_vendored_and_served(client: TestClient) -> None:
     page = _page(client, "/")
     library_url = _attr(_tag(page, r'id="scanner-modal"'), "data-library-url")
 
-    assert library_url == "/static/vendor/html5-qrcode/html5-qrcode.min.js"
+    assert re.fullmatch(r"/static/vendor/html5-qrcode/html5-qrcode\.min\.js\?v=[0-9a-f]{12}", library_url)
     response = client.get(library_url)
     assert response.status_code == 200
     assert "__Html5QrcodeLibrary__" in response.text
@@ -393,8 +396,8 @@ def test_service_worker_cache_name_carries_the_build_version(client: TestClient)
     sw = _service_worker(client)
 
     assert "__BUILD_VERSION__" not in sw  # replaced by the server
-    version = re.search(r'const CACHE_NAME = CACHE_PREFIX \+ "([0-9a-f]{12})";', sw)
-    assert version is not None
+    version = re.search(r'const VERSION = "([0-9a-f]{12})";', sw)
+    assert version is not None and "const CACHE_NAME = CACHE_PREFIX + VERSION;" in sw
     assert client.get("/sw.js").text == sw  # stable between requests of one deploy
 
 
@@ -407,7 +410,7 @@ def test_service_worker_precaches_fresh_copies_and_revalidates(client: TestClien
 
 
 def test_build_version_changes_when_a_static_file_changes(tmp_path, monkeypatch) -> None:
-    from app.routers.web import pwa
+    from app import assets as pwa
 
     static = tmp_path / "static"
     static.mkdir()
@@ -427,3 +430,177 @@ def test_build_version_changes_when_a_static_file_changes(tmp_path, monkeypatch)
 def test_manifest_and_service_worker_are_never_cached_by_the_browser(client: TestClient) -> None:
     for path in ("/manifest.json", "/sw.js"):
         assert client.get(path).headers["cache-control"] == "no-cache", path
+
+
+# --------------------------------------------------------------------------- after a deploy: never old files
+
+
+def _version(client: TestClient) -> str:
+    return re.search(r'const VERSION = "([0-9a-f]{12})";', _service_worker(client)).group(1)
+
+
+@pytest.mark.parametrize("path", ["/", "/products", "card", "/movements", "/login-page"])
+def test_every_static_link_carries_the_current_build_version(client: TestClient, product_id: int, path: str) -> None:
+    from app.assets import build_version
+
+    if path == "/login-page":
+        from app.config import Settings
+        from app.main import create_app
+
+        with TestClient(create_app(Settings(database_url="sqlite://", password="pw-123456"))) as protected:
+            page = protected.get("/login").text.replace("http://testserver", "")
+    else:
+        page = _page(client, f"/products/{product_id}" if path == "card" else path)
+    links = re.findall(r'(?:href|src|data-library-url)="(/static/[^"]+)"', page)
+
+    assert links, path
+    for link in links:
+        assert link.endswith(f"?v={build_version()}"), link
+    assert build_version() == _version(client)  # the service worker precaches exactly these addresses
+
+
+def test_versioned_static_files_are_immutable_and_the_rest_is_revalidated(client: TestClient) -> None:
+    version = _version(client)
+
+    current = client.get(f"/static/js/scanner.js?v={version}")
+    old = client.get("/static/js/scanner.js?v=000000000000")
+    plain = client.get("/static/js/scanner.js")
+    offline = client.get("/static/offline.html")
+    missing = client.get(f"/static/js/nope.js?v={version}")
+
+    assert current.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert old.status_code == plain.status_code == 200
+    assert old.headers["cache-control"] == plain.headers["cache-control"] == "no-cache"
+    assert offline.headers["cache-control"] == "no-cache"
+    assert missing.status_code == 404 and "last-modified" not in missing.headers  # nothing to cache
+    revalidated = client.get("/static/js/scanner.js", headers={"If-None-Match": plain.headers["etag"]})
+    assert revalidated.status_code == 304  # cheap check when nothing changed
+
+
+def test_service_worker_serves_versioned_files_from_cache_and_the_rest_from_the_network(client: TestClient) -> None:
+    sw = _service_worker(client)
+    static_handler = sw.split("async function staticFile", 1)[1]
+
+    assert 'url.searchParams.get("v") === VERSION' in static_handler
+    assert 'fetch(request, { cache: "no-cache" })' in static_handler  # unversioned: the network decides
+    assert "cache.match(request, { ignoreSearch: true })" in static_handler  # ... the cache only when offline
+
+
+def test_service_worker_shows_the_connecting_page_after_ten_seconds(client: TestClient) -> None:
+    sw = _service_worker(client)
+    page_handler = sw.split("async function pageFromNetwork", 1)[1].split("\n}\n", 1)[0]
+
+    assert "const NAVIGATION_TIMEOUT_MS = 10000;" in sw
+    assert "Promise.race([network, timedOut])" in page_handler
+    # The next load of the same address waits without a timeout, so a slow page still opens.
+    assert "patientUntil.set(key, Date.now() + PATIENT_FOR_MS);" in page_handler
+    assert "patientUntil.get(key)" in page_handler and "patientUntil.delete(key);" in page_handler
+    assert "clearTimeout(timer);" in page_handler
+
+
+def test_offline_page_needs_no_other_file_and_reconnects_by_itself(client: TestClient) -> None:
+    page = client.get("/static/offline.html").text
+
+    assert "<style>" in page
+    assert not re.search(r'<link[^>]+rel="stylesheet"', page)
+    assert not re.search(r"<script[^>]+src=", page) and not re.search(r"<img\b", page)
+    assert "Подключаемся к серверу…" in page and "Нет подключения к интернету" in page
+    assert 'var HEALTH_URL = "/api/v1/health";' in page and "location.reload()" in page
+    assert 'window.addEventListener("online"' in page
+    assert client.get("/api/v1/health").status_code == 200  # what the page polls
+
+
+# --------------------------------------------------------------------------- scanner: unknown code, retry
+
+
+def test_an_unknown_scanned_barcode_offers_to_add_the_product(client: TestClient, product_id: int) -> None:
+    scan = client.get("/products/lookup", params={"code": "4870 0000 99993"}, follow_redirects=False)
+    page = client.get(scan.headers["location"]).text.replace("http://testserver", "")
+
+    assert 'id="barcode-not-found"' in page and "4870000099993" in page
+    assert _attr(_tag(page, r'id="add-scanned-product"'), "href") == "/products/new?barcode=4870000099993"
+
+
+def test_the_new_product_form_is_prefilled_with_the_scanned_barcode(client: TestClient) -> None:
+    form = _page(client, "/products/new?barcode=4870000099993")
+
+    assert _attr(_tag(form, r'id="barcode"'), "value") == "4870000099993"
+
+
+@pytest.mark.parametrize("bad", ["abc", "12", "%3Cscript%3E", "4870%0000099993x", "9" * 40])
+def test_a_bad_barcode_in_the_address_is_simply_ignored(client: TestClient, bad: str) -> None:
+    form = _page(client, f"/products/new?barcode={bad}")
+
+    assert _attr(_tag(form, r'id="barcode"'), "value") == ""
+
+
+def test_a_text_search_without_results_offers_a_plain_add_link(client: TestClient, product_id: int) -> None:
+    page = _page(client, "/products?q=нет-такого")
+
+    assert 'id="nothing-found"' in page and 'id="barcode-not-found"' not in page
+    assert 'href="/products/new"' in page.split('id="nothing-found"', 1)[1]
+
+
+def test_the_scanner_offers_a_retry_after_a_camera_problem(client: TestClient) -> None:
+    page = _page(client, "/")
+    js = client.get("/static/js/scanner.js").text
+
+    assert 'id="scanner-retry"' in page and "Попробовать снова" in page
+    assert 'retryBtn.classList.toggle("d-none", !RETRYABLE[key])' in js
+    for reason in ("denied", "noCamera", "busy", "loadFailed", "generic"):
+        assert f"{reason}: true" in js
+    assert "insecure: true" not in js and "unsupported: true" not in js  # retrying cannot fix these
+
+
+# --------------------------------------------------------------------------- phone: quick actions, short history
+
+
+def test_the_product_card_has_quick_actions_for_phones(client: TestClient, product_id: int) -> None:
+    page = _page(client, f"/products/{product_id}")
+    actions = page.split('id="quick-actions"', 1)[1].split("</div>", 1)[0]
+
+    assert "d-lg-none" in _tag(page, r'id="quick-actions"')
+    assert 'href="#sale-form" data-focus="sale_quantity"' in actions and "Продать" in actions
+    assert 'href="#write-off-form" data-focus="write_off_batch_id"' in actions and "Списать" in actions
+    for target in ('id="sale-form"', 'id="sale_quantity"', 'id="write-off-form"', 'id="write_off_batch_id"'):
+        assert target in page
+
+
+def _many_sales(client: TestClient, product_id: int, count: int) -> None:
+    batch = client.post(
+        "/api/v1/batches",
+        json={"product_id": product_id, "expiration_date": (TEST_TODAY + timedelta(days=30)).isoformat(),
+              "quantity_received": 1000, "unit_cost_minor": 32000},
+    )
+    assert batch.status_code == 201
+    for _ in range(count):
+        assert client.post("/api/v1/movements/sales", json={"product_id": product_id, "quantity": 1}).status_code == 201
+
+
+def test_history_shows_fifty_rows_then_more_on_request(client: TestClient, product_id: int) -> None:
+    _many_sales(client, product_id, 60)  # plus the fixture's sale: 61 movements
+
+    first = _page(client, "/movements")
+    more_link = _attr(_tag(first, r'id="history-more"'), "href")
+    second = _page(client, more_link.replace("&amp;", "&"))
+
+    assert first.count("data-movement-type=") == 50 and "Показаны последние 50 движений." in first
+    assert more_link == "/movements?show=100#history"
+    assert second.count("data-movement-type=") == 61 and 'id="history-more"' not in second
+
+
+def test_history_more_keeps_the_filters(client: TestClient, product_id: int) -> None:
+    _many_sales(client, product_id, 55)
+
+    page = _page(client, f"/movements?product_id={product_id}&movement_type=sale")
+
+    assert _attr(_tag(page, r'id="history-more"'), "href").replace("&amp;", "&") == (
+        f"/movements?product_id={product_id}&movement_type=sale&show=100#history"
+    )
+
+
+@pytest.mark.parametrize(("show", "rows"), [("", 50), ("abc", 50), ("0", 50), ("75", 61), ("99999", 61), ("-1", 50)])
+def test_history_size_from_the_address_is_clamped(client: TestClient, product_id: int, show: str, rows: int) -> None:
+    _many_sales(client, product_id, 60)
+
+    assert _page(client, f"/movements?show={show}").count("data-movement-type=") == rows

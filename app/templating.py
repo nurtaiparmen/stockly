@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
+from app.assets import static_url
 from app.auth import request_principal
 from app.services import stores as stores_service
 
@@ -45,3 +46,5 @@ def _store_context(request: Request) -> dict[str, Any]:
 
 
 templates = Jinja2Templates(directory=TEMPLATES_DIR, context_processors=[_store_context])
+# `{{ static_url('css/app.css') }}`: versioned address, so a deploy never leaves old files on a phone (app/assets.py).
+templates.env.globals["static_url"] = static_url

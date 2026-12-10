@@ -34,6 +34,12 @@
     </div>
 </div>
 
+{# Phones: the sale and write-off forms are far below the pricing block, so jump straight to them. #}
+<div class="d-flex d-lg-none gap-2 mb-3" id="quick-actions">
+    <a class="btn btn-success flex-fill" href="#sale-form" data-focus="sale_quantity">Продать</a>
+    <a class="btn btn-outline-danger flex-fill" href="#write-off-form" data-focus="write_off_batch_id">Списать</a>
+</div>
+
 {% if success_message %}
 <div class="alert alert-success" role="alert">{{ success_message }}</div>
 {% endif %}
@@ -175,9 +181,9 @@
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
     <h2 class="h5 mb-0">Партии (FEFO)</h2>
     {% if show_all_batches %}
-    <a class="small" href="{{ url_for('product_card', product_id=product.id) }}">Только с остатком</a>
+    <a class="small tap-link" href="{{ url_for('product_card', product_id=product.id) }}">Только с остатком</a>
     {% else %}
-    <a class="small" href="{{ url_for('product_card', product_id=product.id).include_query_params(batches='all') }}">Показать все партии</a>
+    <a class="small tap-link" href="{{ url_for('product_card', product_id=product.id).include_query_params(batches='all') }}">Показать все партии</a>
     {% endif %}
 </div>
 <p class="small text-secondary">Сначала партии с самым ранним сроком годности. Сегодня: {{ today.strftime('%d.%m.%Y') }}.</p>
@@ -263,4 +269,20 @@
 {% else %}
 <div class="alert alert-light border">Движений пока нет.</div>
 {% endif %}
+<script>
+    // «Продать» / «Списать»: scroll to the form and put the cursor in its first field.
+    document.getElementById("quick-actions").addEventListener("click", function (event) {
+        var link = event.target.closest("a[data-focus]");
+        var field = link && document.getElementById(link.dataset.focus);
+        var form = link && document.querySelector(link.getAttribute("href"));
+        if (!field || !form) {
+            return;
+        }
+        event.preventDefault();
+        form.scrollIntoView({behavior: "smooth", block: "start"});
+        setTimeout(function () {
+            field.focus({preventScroll: true});
+        }, 400);
+    });
+</script>
 {% endblock %}
