@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Вход — Stockly</title>
+    <meta name="theme-color" content="#198754">
+    <meta name="robots" content="noindex">
+    <link rel="manifest" href="{{ url_for('pwa_manifest') }}">
+    <link rel="icon" href="{{ url_for('static', path='icons/icon.svg') }}" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="{{ url_for('static', path='icons/apple-touch-icon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='vendor/bootstrap/bootstrap.min.css') }}">
+</head>
+<body class="bg-body-tertiary d-flex align-items-center min-vh-100">
+<main class="container" style="max-width: 24rem;">
+    <div class="card shadow-sm">
+        <div class="card-body p-4">
+            <h1 class="h4 text-success mb-1">Stockly</h1>
+            <p class="text-secondary mb-3">Введите пароль, чтобы открыть учёт магазинов.</p>
+            {% if error %}
+            <div class="alert alert-danger py-2" role="alert" id="login-error">{{ error }}</div>
+            {% endif %}
+            <form method="post" action="{{ url_for('login') }}" id="login-form">
+                <input type="hidden" name="next" value="{{ next_path }}">
+                <div class="mb-3">
+                    <label class="form-label" for="login-password">Пароль</label>
+                    <input class="form-control form-control-lg" type="password" name="password" id="login-password"
+                           autocomplete="current-password" required autofocus>
+                </div>
+                <button class="btn btn-success btn-lg w-100" type="submit">Войти</button>
+            </form>
+        </div>
+    </div>
+</main>
+</body>
+</html>

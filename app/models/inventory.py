@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime
 from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.database import Base, UTCDateTime
+from app.database import Base, MoneyMinor, UTCDateTime
 from app.models.catalog import Product
 from app.store_scope import StoreScoped
 
@@ -49,7 +49,7 @@ class Batch(StoreScoped, Base):
     quantity_received: Mapped[int]
     quantity_on_hand: Mapped[int]
     # Purchase (cost) price per unit, in tiyn.
-    unit_cost_minor: Mapped[int]
+    unit_cost_minor: Mapped[int] = mapped_column(MoneyMinor)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=_utc_now)
 
     product: Mapped[Product] = relationship()

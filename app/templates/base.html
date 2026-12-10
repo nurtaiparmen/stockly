@@ -97,6 +97,11 @@
                 <button class="btn btn-sm btn-light" type="submit">Найти</button>
             </form>
             {% endblock %}
+            {% if auth_enabled %}
+            <form class="ms-lg-2 mt-2 mt-lg-0" method="post" action="{{ url_for('logout') }}" id="logout-form">
+                <button class="btn btn-sm btn-outline-light" type="submit">Выйти</button>
+            </form>
+            {% endif %}
         </div>
     </div>
 </nav>

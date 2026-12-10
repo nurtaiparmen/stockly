@@ -1,0 +1,272 @@
+"""The same application on a real PostgreSQL database (what runs in production on Neon).
+
+These tests need a PostgreSQL server and are skipped unless TEST_POSTGRES_URL is set, for example:
+
+    TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:5432/stockly_test pytest tests/test_postgres.py
+
+WARNING: the schema `public` of that database is dropped before every test. Use an empty throwaway database.
+"""
+
+import os
+import threading
+from collections.abc import Iterator
+from datetime import date
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, inspect, text
+from sqlalchemy.exc import IntegrityError
+
+from app import seed
+from app.config import Settings
+from app.database import create_db_engine, init_db
+from app.dependencies import get_today
+from app.main import create_app
+
+POSTGRES_URL = os.getenv("TEST_POSTGRES_URL", "")
+pytestmark = pytest.mark.skipif(not POSTGRES_URL, reason="TEST_POSTGRES_URL is not set")
+
+TODAY = date(2026, 12, 1)
+HUGE_PRICE_MINOR = 99_000_000_000  # 990 million KZT, far beyond a 32-bit INTEGER
+
+
+def _wipe(engine: Engine) -> None:
+    with engine.begin() as connection:
+        connection.execute(text("DROP SCHEMA public CASCADE"))
+        connection.execute(text("CREATE SCHEMA public"))
+
+
+@pytest.fixture
+def engine() -> Iterator[Engine]:
+    engine = create_db_engine(POSTGRES_URL)
+    _wipe(engine)
+    yield engine
+    _wipe(engine)
+    engine.dispose()
+
+
+@pytest.fixture
+def app(engine: Engine) -> FastAPI:
+    # postgres:// is what Render and Neon hand out; the app rewrites it itself.
+    application = create_app(Settings(database_url=POSTGRES_URL.replace("postgresql://", "postgres://", 1)))
+    application.dependency_overrides[get_today] = lambda: TODAY
+    return application
+
+
+@pytest.fixture
+def client(app: FastAPI) -> Iterator[TestClient]:
+    with TestClient(app) as test_client:  # runs the lifespan: tables and the default store
+        yield test_client
+
+
+def _category(client: TestClient) -> int:
+    """Categories are shared by all stores, so create the one used by the tests only once."""
+    existing = client.get("/api/v1/categories").json()
+    if existing:
+        return existing[0]["id"]
+    created = client.post("/api/v1/categories", json={"name": "Молочка", "max_discount_percent": 40})
+    assert created.status_code == 201, created.text
+    return created.json()["id"]
+
+
+def _product(client: TestClient, sku: str = "kef-1", price_minor: int = 45_000, headers: dict | None = None) -> dict:
+    product = client.post(
+        "/api/v1/products",
+        json={"sku": sku, "name": "Кефир", "category_id": _category(client), "price_minor": price_minor},
+        headers=headers,
+    )
+    assert product.status_code == 201, product.text
+    return product.json()
+
+
+def _batch(client: TestClient, product_id: int, quantity: int = 100, cost: int = 30_000, expires: str = "2026-12-03", headers: dict | None = None) -> dict:
+    response = client.post(
+        "/api/v1/batches",
+        json={
+            "product_id": product_id,
+            "quantity_received": quantity,
+            "unit_cost_minor": cost,
+            "received_date": "2026-11-01",
+            "expiration_date": expires,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+# --------------------------------------------------------------------------- startup on a clean database
+
+
+def test_clean_database_gets_its_tables_and_the_default_store(client: TestClient, engine: Engine) -> None:
+    tables = set(inspect(engine).get_table_names())
+    assert {"stores", "categories", "products", "batches", "stock_movements"} <= tables
+
+    stores = client.get("/api/v1/stores").json()
+    assert [(store["name"], store["address"]) for store in stores] == [("Демо-магазин", "")]
+    assert client.get("/api/v1/stores/current").json()["name"] == "Демо-магазин"
+
+
+def test_money_columns_are_bigint(engine: Engine, client: TestClient) -> None:
+    columns = {
+        (table, column["name"]): str(column["type"])
+        for table in ("products", "batches", "stock_movements")
+        for column in inspect(engine).get_columns(table)
+    }
+
+    for key in [("products", "price_minor"), ("products", "market_price_minor"), ("batches", "unit_cost_minor"),
+                ("stock_movements", "unit_price_minor"), ("stock_movements", "unit_cost_minor")]:
+        assert columns[key] == "BIGINT", key
+
+
+def test_starting_again_changes_nothing(engine: Engine) -> None:
+    init_db(engine)
+    init_db(engine)
+
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM stores")).scalar_one() == 1
+
+
+def test_instances_starting_together_create_one_default_store(engine: Engine) -> None:
+    errors: list[BaseException] = []
+
+    def start() -> None:
+        try:
+            init_db(create_db_engine(POSTGRES_URL))
+        except BaseException as error:  # noqa: BLE001
+            errors.append(error)
+
+    threads = [threading.Thread(target=start) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM stores")).scalar_one() == 1
+
+
+def test_a_store_that_already_exists_is_kept(engine: Engine) -> None:
+    init_db(engine)
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE stores SET name = 'Мой магазин', name_key = 'мой магазин'"))
+
+    init_db(engine)
+
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT name FROM stores")).scalars().all() == ["Мой магазин"]
+
+
+def test_health_reports_a_working_database(client: TestClient) -> None:
+    assert client.get("/api/v1/health").json() == {"status": "ok", "database": "ok", "foreign_keys": True}
+
+
+# --------------------------------------------------------------------------- the business flow
+
+
+def test_sale_fefo_and_write_off_work_on_postgres(client: TestClient) -> None:
+    product = _product(client)
+    soon = _batch(client, product["id"], quantity=10, expires="2026-12-02")
+    later = _batch(client, product["id"], quantity=10, expires="2026-12-20")
+
+    sale = client.post("/api/v1/movements/sales", json={"product_id": product["id"], "quantity": 15})
+    assert sale.status_code == 201, sale.text
+    assert [(m["batch_id"], m["quantity"]) for m in sale.json()["movements"]] == [(soon["id"], 10), (later["id"], 5)]  # FEFO
+
+    too_many = client.post("/api/v1/movements/sales", json={"product_id": product["id"], "quantity": 6})
+    assert too_many.status_code == 409 and too_many.json()["error"] == "insufficient_stock"
+
+    written_off = client.post(
+        "/api/v1/movements/write-offs", json={"batch_id": later["id"], "quantity": 2, "reason": "damaged"}
+    )
+    assert written_off.status_code == 201, written_off.text
+    assert client.get(f"/api/v1/batches/{later['id']}").json()["quantity_on_hand"] == 3
+
+
+def test_amounts_beyond_32_bits_are_stored_and_summed(client: TestClient) -> None:
+    product = _product(client, price_minor=HUGE_PRICE_MINOR)
+    _batch(client, product["id"], quantity=1000, cost=HUGE_PRICE_MINOR - 1, expires="2026-12-30")
+
+    sale = client.post("/api/v1/movements/sales", json={"product_id": product["id"], "quantity": 900})
+
+    assert sale.status_code == 201, sale.text
+    assert sale.json()["revenue_minor"] == 900 * HUGE_PRICE_MINOR
+    page = client.get("/")  # dashboard: sums of quantity * price come back as exact integers
+    assert page.status_code == 200 and "Traceback" not in page.text
+    assert client.get(f"/api/v1/products/{product['id']}").json()["price_minor"] == HUGE_PRICE_MINOR
+
+
+def test_every_page_renders(client: TestClient) -> None:
+    product = _product(client)
+    _batch(client, product["id"], expires="2026-11-30")  # expired: the red zone
+    _batch(client, product["id"], expires="2026-12-02")
+    client.post("/api/v1/movements/sales", json={"product_id": product["id"], "quantity": 3})
+
+    for path in ["/", "/products", f"/products/{product['id']}", "/products?q=кефир", "/batches", "/batches/new",
+                 "/movements", "/stores", "/products/lookup?code=kef-1", f"/api/v1/products/{product['id']}/pricing"]:
+        response = client.get(path, follow_redirects=True)
+        assert response.status_code == 200, path
+
+    expired = client.post("/api/v1/movements/write-offs/expired")
+    assert expired.status_code == 200, expired.text
+
+
+def test_search_and_unique_sku_per_store(client: TestClient) -> None:
+    _product(client, sku="dup-1")
+    duplicate = client.post(
+        "/api/v1/products", json={"sku": "DUP-1", "name": "Другой", "category_id": _category(client), "price_minor": 100}
+    )
+
+    assert duplicate.status_code == 409
+    assert [p["sku"] for p in client.get("/api/v1/products", params={"q": "ЕФИР"}).json()] in ([], ["DUP-1"])
+
+
+# --------------------------------------------------------------------------- stores never mix
+
+
+def test_stores_are_isolated(client: TestClient) -> None:
+    second = client.post("/api/v1/stores", json={"name": "Магазин 2", "address": "ул. Тест, 2"}).json()
+    other = {"X-Store-Id": str(second["id"])}
+
+    first_product = _product(client, sku="same-sku")
+    second_product = _product(client, sku="same-sku", headers=other)  # the same SKU in another store is fine
+    _batch(client, first_product["id"])
+    _batch(client, second_product["id"], quantity=7, headers=other)
+
+    assert [p["id"] for p in client.get("/api/v1/products").json()] == [first_product["id"]]
+    assert [p["id"] for p in client.get("/api/v1/products", headers=other).json()] == [second_product["id"]]
+    assert client.get(f"/api/v1/products/{second_product['id']}").status_code == 404
+    assert client.get(f"/api/v1/products/{first_product['id']}", headers=other).status_code == 404
+    assert len(client.get("/api/v1/batches", headers=other).json()) == 1
+    cross = client.post("/api/v1/movements/sales", json={"product_id": first_product["id"], "quantity": 1}, headers=other)
+    assert cross.status_code == 404
+
+
+def test_the_database_itself_refuses_to_mix_stores(client: TestClient, engine: Engine) -> None:
+    second = client.post("/api/v1/stores", json={"name": "Магазин 2"}).json()
+    product = _product(client)
+
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO batches (product_id, quantity_received, quantity_on_hand, unit_cost_minor, "
+                "received_date, expiration_date, created_at, store_id) "
+                "VALUES (:product, 1, 1, 100, '2026-12-01', '2026-12-10', now(), :store)"
+            ),
+            {"product": product["id"], "store": second["id"]},  # the product belongs to store 1
+        )
+
+
+# --------------------------------------------------------------------------- demo seed
+
+
+def test_demo_seed_loads_on_postgres(engine: Engine) -> None:
+    assert seed.main(["--database-url", POSTGRES_URL, "--today", TODAY.isoformat()]) == 0
+
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT count(*) FROM products")).scalar_one() == 35
+        assert connection.execute(text("SELECT count(*) FROM stock_movements")).scalar_one() > 100
+
+    assert seed.main(["--database-url", POSTGRES_URL, "--today", TODAY.isoformat(), "--reset-all", "--yes"]) == 0

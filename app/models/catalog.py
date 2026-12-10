@@ -3,7 +3,7 @@
 from sqlalchemy import CheckConstraint, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
-from app.database import Base
+from app.database import Base, MoneyMinor
 from app.store_scope import StoreScoped
 
 MAX_DISCOUNT_CAP_PERCENT = 90
@@ -59,9 +59,9 @@ class Product(StoreScoped, Base):
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id", ondelete="RESTRICT"), index=True)
     # Digits only (see schemas); several products may have no barcode at all.
     barcode: Mapped[str | None] = mapped_column(String(BARCODE_MAX_LENGTH), default=None)
-    price_minor: Mapped[int]
+    price_minor: Mapped[int] = mapped_column(MoneyMinor)
     # Reference (competitor) price around the store, in tiyn. Optional.
-    market_price_minor: Mapped[int | None] = mapped_column(default=None)
+    market_price_minor: Mapped[int | None] = mapped_column(MoneyMinor, default=None)
     is_active: Mapped[bool] = mapped_column(default=True)
 
     category: Mapped[Category] = relationship()

@@ -5,10 +5,14 @@
  *   - /api/ responses and HTML pages are never cached: pages go to the network, and only when the
  *     network is down an offline notice is shown instead (no stale stock or prices, ever);
  *   - only static files under /static/ are cached (stale-while-revalidate).
- * Bump CACHE_NAME when static files change in a way that must reach phones immediately.
+ *
+ * Updates: the server replaces __BUILD_VERSION__ below with a hash of every static file and of this
+ * script (see routers/web/pwa.py). A new deploy therefore changes this file, so browsers install the
+ * new worker, which precaches fresh copies (bypassing the HTTP cache), and on activation deletes the
+ * previous version's cache. Nothing has to be bumped by hand.
  */
 const CACHE_PREFIX = "stockly-static-";
-const CACHE_NAME = CACHE_PREFIX + "v1";
+const CACHE_NAME = CACHE_PREFIX + "__BUILD_VERSION__";
 const OFFLINE_URL = "/static/offline.html";
 const PRECACHE_URLS = [
   OFFLINE_URL,
@@ -24,7 +28,8 @@ const PRECACHE_URLS = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
+      // cache: "reload" skips the browser's HTTP cache, so a new version never precaches old files.
+      .then((cache) => cache.addAll(PRECACHE_URLS.map((url) => new Request(url, { cache: "reload" }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -68,7 +73,8 @@ async function pageFromNetwork(request) {
 async function staleWhileRevalidate(event, request) {
   const cache = await caches.open(CACHE_NAME);
   const cached = await cache.match(request);
-  const fromNetwork = fetch(request).then((response) => {
+  // cache: "no-cache" revalidates with the server (a cheap 304 when nothing changed).
+  const fromNetwork = fetch(request, { cache: "no-cache" }).then((response) => {
     if (response.ok && response.type === "basic") {
       cache.put(request, response.clone());
     }

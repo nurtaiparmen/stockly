@@ -432,8 +432,8 @@ def test_cli_rejects_bad_arguments(tmp_path: Path, capsys: pytest.CaptureFixture
         seed.main(["--database-url", "sqlite://", "--today", "24.12.2026"])
     assert bad_date.value.code == 2
 
-    assert seed.main(["--database-url", "postgresql://localhost/stockly"]) == 2
-    assert "SQLite" in capsys.readouterr().out
+    assert seed.main(["--database-url", "mysql://localhost/stockly"]) == 2  # only SQLite and PostgreSQL are supported
+    assert "Unsupported database URL" in capsys.readouterr().out
 
 
 def test_cli_uses_the_application_database_setting_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

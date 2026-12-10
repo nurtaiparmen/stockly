@@ -19,7 +19,7 @@ Databases that already have the multi-store layout, and brand-new ones, are left
 from datetime import UTC, datetime
 from sqlite3 import Cursor
 
-from sqlalchemy import Engine, Table, inspect, text
+from sqlalchemy import Engine, Table, exists, inspect, literal, select, text
 from sqlalchemy.engine import Dialect
 from sqlalchemy.schema import CreateIndex, CreateTable
 
@@ -49,20 +49,31 @@ def _default_store_values() -> dict[str, str]:
 
 
 def ensure_default_store(engine: Engine) -> None:
-    """Create the default store when the stores table is empty (race-safe single statement)."""
+    """Create the default store when the stores table is empty (one statement, works on SQLite and PostgreSQL)."""
+    from app.database import UTCDateTime  # imported late: app.database imports this module lazily
+    from app.models.stores import Store
+
+    stores = Store.__table__
+    values = (
+        literal(DEFAULT_STORE_NAME),
+        literal(DEFAULT_STORE_ADDRESS),
+        literal(DEFAULT_STORE_NAME.casefold()),
+        literal(DEFAULT_STORE_ADDRESS.casefold()),
+        literal(datetime.now(UTC), type_=UTCDateTime()),
+    )
     with engine.begin() as connection:
         connection.execute(
-            text(
-                "INSERT INTO stores (name, address, name_key, address_key, created_at) "
-                "SELECT :name, :address, :name_key, :address_key, :created_at "
-                "WHERE NOT EXISTS (SELECT 1 FROM stores)"
-            ),
-            _default_store_values(),
+            stores.insert().from_select(
+                ["name", "address", "name_key", "address_key", "created_at"],
+                select(*values).where(~exists().where(stores.c.id.is_not(None))),
+            )
         )
 
 
 def upgrade_schema(engine: Engine) -> None:
     """Rebuild a single-store database into the multi-store layout. A no-op when not needed."""
+    if engine.dialect.name != "sqlite":
+        return  # PostgreSQL databases are created by the multi-store version; there is no older layout
     inspector = inspect(engine)
     existing = set(inspector.get_table_names())
     if "products" not in existing:

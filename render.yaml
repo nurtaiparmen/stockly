@@ -1,0 +1,27 @@
+# Render Blueprint for Stockly (Web Service + Neon PostgreSQL).
+# The database lives on Neon, so only the web service is declared here.
+# Secrets are marked `sync: false`: Render asks for their values when the Blueprint is created
+# (or set them later in Dashboard -> Environment). They are never stored in git.
+services:
+  - type: web
+    name: stockly
+    runtime: python
+    # "free" sleeps after ~15 minutes without traffic (the first request then takes about a minute).
+    # Use "starter" for a real pilot in shops.
+    plan: free
+    # Pick the region closest to your Neon project (add `region: frankfurt`, for example) to keep queries fast.
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      # Neon connection string, e.g. postgresql://user:password@ep-xxxx.region.aws.neon.tech/neondb?sslmode=require
+      - key: FRESHPRICE_DATABASE_URL
+        sync: false
+      # Password for the whole site (sign-in page and API). Leave it empty and anybody can change the data.
+      - key: STOCKLY_PASSWORD
+        sync: false
+      # Lets uvicorn trust Render's proxy, so redirects and secure cookies use https and real client addresses.
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"

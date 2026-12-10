@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.auth import install_auth
 from app.config import Settings
 from app.database import create_db_engine, create_session_factory, init_db
 from app.exceptions import DomainError
@@ -42,6 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={"error": exc.code, "detail": exc.message},
         )
 
+    install_auth(app, settings.password)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(api_router)
     app.include_router(web_router)

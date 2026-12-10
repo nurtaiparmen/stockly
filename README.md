@@ -67,8 +67,40 @@ Nothing to do by hand: the first start with the new code upgrades the file. SQLi
 ### Before a real pilot
 
 - The pilot server must be served over **HTTPS** (phones need it for the camera and for installing the app).
-- **There is no login yet.** Anyone who can open the address can read and change every store's data, and the store choice is not a permission. Put the pilot behind a login (reverse proxy / VPN / IP allow-list) until authentication exists.
-- SQLite handles a few stores with a few cashiers well; it allows one writer at a time.
+- **Set `STOCKLY_PASSWORD`** (see "Deploy to Render with Neon"). Without it anyone who can open the address can read and change every store's data; the store choice is not a permission.
+- SQLite handles a few stores with a few cashiers well, but it allows one writer at a time. For a cloud pilot use PostgreSQL (Neon).
+
+## Deploy to Render with Neon (PostgreSQL)
+
+Stockly runs on SQLite (local files, the default) or PostgreSQL, chosen by `FRESHPRICE_DATABASE_URL`:
+
+| `FRESHPRICE_DATABASE_URL` | Database |
+| --- | --- |
+| empty / not set | SQLite file `freshprice.db` in the project folder |
+| `sqlite:///./demo.db` | another SQLite file |
+| `postgresql://user:password@host/db?sslmode=require` | PostgreSQL (Neon). `postgres://...` is accepted and rewritten to `postgresql://` |
+
+On start-up the tables and the default store «Демо-магазин» are created automatically (on a clean PostgreSQL database too). Two instances starting at once (a Render deploy) are serialised by a database lock. Money columns are `BIGINT` on PostgreSQL, so amounts up to 1 billion KZT fit.
+
+**Site password.** If `STOCKLY_PASSWORD` is set, every page and the whole API require it: browsers get a sign-in page (a cookie keeps the device signed in for 30 days; «Выйти» is in the header), scripts can use HTTP Basic (any user name, the password as password). Open without a password: the sign-in page, static files, the PWA manifest and service worker, and `/api/v1/health` (Render's health check). Changing the password signs every device out. If the variable is empty, nothing is required (local development, tests).
+
+**Render + Neon, step by step**
+
+1. Neon: create a project and copy the connection string (Dashboard → Connect). Prefer the *direct* (non-pooled) one; add `?sslmode=require` if it is missing.
+2. `git push` the repository to GitHub.
+3. Render: **New → Blueprint** and pick the repository (it reads `render.yaml`), or create a Web Service by hand: build command `pip install -r requirements.txt`, start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check path `/api/v1/health`.
+4. Environment variables:
+
+   | Variable | Value |
+   | --- | --- |
+   | `FRESHPRICE_DATABASE_URL` | the Neon connection string |
+   | `STOCKLY_PASSWORD` | a long password (the whole pilot shares it) |
+   | `FORWARDED_ALLOW_IPS` | `*` (already in `render.yaml`; makes redirects and cookies use https) |
+   | `PYTHON_VERSION` | `3.12.8` (already in `render.yaml`) |
+
+5. Open the service URL, sign in, and create the shops with «+ Новый магазин». Add demo data to one store only if you want it: `python -m app.seed --database-url "<neon url>" --store-id 1`.
+
+The free Render plan sleeps after about 15 minutes without requests (the first request afterwards takes up to a minute) and Neon scales to zero too; use a paid Render instance for a real pilot. Back up the Neon database (Neon branches / `pg_dump`) before a release that changes the schema.
 
 ## Phones: install as an app and scan with the camera
 
@@ -86,7 +118,7 @@ over HTTPS (a certificate for the store's address, or an HTTPS tunnel/reverse pr
 Data is never cached on the phone: pages and `/api/` always come from the server, sales,
 write-offs and prices are never intercepted, and without a network the app shows "Нет соединения
 с сервером" instead of old stock or prices. Only static files (CSS, JS, icons) are cached; after
-changing them, bump `CACHE_NAME` in `app/pwa/sw.js` so phones pick up the new version at once.
+changing them nothing has to be bumped by hand: the server puts a hash of every static file into `/sw.js`, so each deploy gives phones a new service worker, which fetches fresh copies (bypassing the HTTP cache) and deletes the previous version's cache. `/sw.js` and `/manifest.json` are always sent with `Cache-Control: no-cache`.
 
 The camera decoder is html5-qrcode 2.3.8 (Apache-2.0, vendored in `app/static/vendor/html5-qrcode/`,
 loaded only when the scanner opens); it uses the browser's native BarcodeDetector where available.
@@ -209,6 +241,8 @@ Without activating the venv in PowerShell: `.\.venv\Scripts\python.exe -m pytest
 
 Each test runs against its own in-memory SQLite database, with "today" fixed to 2026-12-01, so the suite never touches `freshprice.db` or `demo.db`. The full suite takes a minute or two (the demo seed is simulated day by day, which is the slowest part).
 
+`tests/test_postgres.py` runs the main flows on a real PostgreSQL and is skipped unless `TEST_POSTGRES_URL` is set. **It drops the `public` schema of that database**, so point it at an empty throwaway database: `$env:TEST_POSTGRES_URL="postgresql://postgres:password@localhost:5432/stockly_test"; pytest tests/test_postgres.py`.
+
 ## Project layout
 
 ```
@@ -216,7 +250,8 @@ app/
   main.py          application factory, routers, error handling
   config.py        settings (env-driven dataclass)
   seed.py          demo data and reset: python -m app.seed
-  database.py      engine, sessions, Base, SQLite foreign keys, init_db
+  database.py      engine (SQLite or PostgreSQL), sessions, Base, init_db
+  auth.py          optional site password (STOCKLY_PASSWORD)
   migrations.py    upgrade of single-store databases, default store
   store_scope.py   per-store isolation of every session (see "Several stores")
   dependencies.py  get_db (binds the request's store), get_today
@@ -229,7 +264,8 @@ app/
   pwa/sw.js        service worker, served at /sw.js (manifest: routers/web/pwa.py)
   templates/       Jinja2 templates (_scanner.html: scan button + camera modal)
   static/          CSS, JS (scanner.js, pwa.js), icons, offline page, vendored Bootstrap 5 and html5-qrcode
-tests/             pytest suite
+tests/             pytest suite (test_postgres.py needs TEST_POSTGRES_URL)
+render.yaml        Render Blueprint (web service; the database is on Neon)
 ```
 
 ## Conventions
@@ -237,5 +273,5 @@ tests/             pytest suite
 - Code, database columns, API endpoints and tests are in English. UI text in templates is in Russian.
 - Business logic lives in `app/services/`. Routers only validate input, call services and return results.
 - Store-owned models (`Product`, `Batch`, `StockMovement`) use the `StoreScoped` mixin; never query them through a session that is not bound to a store, and never write raw SQL against them in application code.
-- Money is stored as integers in minor units (KZT → tiyn).
+- Money is stored as integers in minor units (KZT → tiyn), `BIGINT` on PostgreSQL.
 - A batch can be sold through its `expiration_date` and is treated as expired from the next day.

@@ -28,6 +28,7 @@ def _store_context(request: Request) -> dict[str, Any]:
         "current_store": store,
         "store_options": stores_service.list_stores(session) if session is not None and store is not None else [],
         "store_return_path": safe_return_path(request.url.path),
+        "auth_enabled": bool(request.app.state.settings.password),
     }
 
 

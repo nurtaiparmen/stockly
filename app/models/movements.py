@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime
 from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.database import Base, UTCDateTime
+from app.database import Base, MoneyMinor, UTCDateTime
 from app.models.catalog import Product
 from app.models.inventory import Batch
 from app.store_scope import StoreScoped
@@ -50,9 +50,9 @@ class StockMovement(StoreScoped, Base):
     movement_type: Mapped[str] = mapped_column(String(MOVEMENT_TYPE_MAX_LENGTH), index=True)
     quantity: Mapped[int]
     # Selling price per unit in tiyn; NULL for write-offs.
-    unit_price_minor: Mapped[int | None] = mapped_column(default=None)
+    unit_price_minor: Mapped[int | None] = mapped_column(MoneyMinor, default=None)
     # Purchase cost per unit in tiyn, copied from the batch at movement time.
-    unit_cost_minor: Mapped[int]
+    unit_cost_minor: Mapped[int] = mapped_column(MoneyMinor)
     reason: Mapped[str | None] = mapped_column(String(REASON_MAX_LENGTH), default=None)
     # The business day ("today") the movement was recorded for; used for expiry checks.
     business_date: Mapped[date]

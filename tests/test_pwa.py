@@ -384,3 +384,46 @@ def test_main_actions_are_on_the_pages_for_the_phone_layout(client: TestClient, 
     assert 'id="write-off-expired"' in _page(client, "/movements")
     batch_form = _page(client, "/batches/new")
     assert 'class="d-flex flex-column flex-sm-row gap-2"' in batch_form
+
+
+# --------------------------------------------------------------------------- updates reach the browser
+
+
+def test_service_worker_cache_name_carries_the_build_version(client: TestClient) -> None:
+    sw = _service_worker(client)
+
+    assert "__BUILD_VERSION__" not in sw  # replaced by the server
+    version = re.search(r'const CACHE_NAME = CACHE_PREFIX \+ "([0-9a-f]{12})";', sw)
+    assert version is not None
+    assert client.get("/sw.js").text == sw  # stable between requests of one deploy
+
+
+def test_service_worker_precaches_fresh_copies_and_revalidates(client: TestClient) -> None:
+    sw = _service_worker(client)
+
+    assert 'new Request(url, { cache: "reload" })' in sw  # a new version never precaches HTTP-cached old files
+    assert 'fetch(request, { cache: "no-cache" })' in sw  # static files are revalidated, not trusted blindly
+    assert 'key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME' in sw  # the previous version's cache is deleted
+
+
+def test_build_version_changes_when_a_static_file_changes(tmp_path, monkeypatch) -> None:
+    from app.routers.web import pwa
+
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "app.css").write_text("body { color: black; }")
+    monkeypatch.setattr(pwa, "STATIC_DIR", static)
+
+    pwa.build_version.cache_clear()
+    before = pwa.build_version()
+    assert pwa.build_version() == before
+
+    (static / "app.css").write_text("body { color: green; }")
+    pwa.build_version.cache_clear()
+    assert pwa.build_version() != before
+    pwa.build_version.cache_clear()  # do not leak the temporary directory into other tests
+
+
+def test_manifest_and_service_worker_are_never_cached_by_the_browser(client: TestClient) -> None:
+    for path in ("/manifest.json", "/sw.js"):
+        assert client.get(path).headers["cache-control"] == "no-cache", path

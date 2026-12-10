@@ -401,7 +401,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--database-url",
-        help="SQLite URL, default: FRESHPRICE_DATABASE_URL or the project's freshprice.db",
+        help="SQLite or PostgreSQL URL, default: FRESHPRICE_DATABASE_URL or the project's freshprice.db",
     )
     parser.add_argument("--today", help="seed date as YYYY-MM-DD (default: today)")
     parser.add_argument(
@@ -430,7 +430,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     # The history is hundreds of small transactions; skipping fsync makes loading a demo file take
     # seconds instead of minutes. Only an operating-system crash mid-load could hurt it (just reload).
-    event.listen(engine, "connect", lambda connection, _record: connection.execute("PRAGMA synchronous=OFF"))
+    if engine.dialect.name == "sqlite":
+        event.listen(engine, "connect", lambda connection, _record: connection.execute("PRAGMA synchronous=OFF"))
     session = create_session_factory(engine)()
     try:
         init_db(engine)
