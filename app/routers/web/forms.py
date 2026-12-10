@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pydantic import ValidationError
 
 from app.schemas.catalog import ProductCreate
+from app.schemas.text import field_error_message
 from app.services.money import parse_price_to_minor
 
 FIELD_MESSAGES = {
@@ -48,6 +49,8 @@ class ProductForm:
         try:
             data = ProductCreate(**payload)
         except ValidationError as exc:
-            fields = [str(error["loc"][0]) for error in exc.errors()]
-            return None, errors | {field: FIELD_MESSAGES[field] for field in fields}
+            for error in exc.errors():
+                field = str(error["loc"][0])
+                errors.setdefault(field, field_error_message(error, FIELD_MESSAGES[field]))
+            return None, errors
         return (None, errors) if errors else (data, {})

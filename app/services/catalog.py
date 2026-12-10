@@ -22,6 +22,7 @@ from app.schemas.catalog import (
     ProductStatus,
     ProductUpdate,
 )
+from app.schemas.text import strip_control_characters
 
 
 def _commit(db: Session, duplicate_error: Callable[[str], ConflictError]) -> None:
@@ -63,8 +64,9 @@ def get_category(db: Session, category_id: int) -> Category:
 
 def list_categories(db: Session, q: str | None = None) -> list[Category]:
     query = select(Category).order_by(Category.name_key, Category.id)
-    if q and q.strip():
-        query = query.where(Category.name_key.contains(q.strip().casefold(), autoescape=True))
+    term = strip_control_characters(q or "").strip()  # search text is cleaned, never rejected
+    if term:
+        query = query.where(Category.name_key.contains(term.casefold(), autoescape=True))
     return list(db.scalars(query))
 
 
@@ -156,10 +158,10 @@ def list_products(
         query = query.where(Product.category_id == category_id)
     if barcode and barcode.strip():
         # Exact match, e.g. for a scanner. Anything that is not a valid barcode matches nothing.
-        compact = "".join(barcode.split())
+        compact = "".join(strip_control_characters(barcode).split())
         query = query.where(Product.barcode == compact)
-    if q and q.strip():
-        term = q.strip()
+    term = strip_control_characters(q or "").strip()  # PostgreSQL cannot compare text containing NUL
+    if term:
         conditions = [
             Product.name_key.contains(term.casefold(), autoescape=True),
             Product.sku.contains(term.upper(), autoescape=True),
@@ -179,7 +181,7 @@ def find_product_by_code(db: Session, code: str) -> Product | None:
 
     Includes inactive products, so an old barcode still opens its product card.
     """
-    compact = "".join(code.split())
+    compact = "".join(strip_control_characters(code).split())
     if not compact:
         return None
     if compact.isascii() and compact.isdigit():

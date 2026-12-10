@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pydantic import ValidationError
 
 from app.schemas.movements import SaleCreate, WriteOffCreate
+from app.schemas.text import field_error_message
 from app.services.money import parse_price_to_minor
 
 # Reasons offered on the write-off form: stored value -> Russian label.
@@ -37,7 +38,7 @@ def _errors(exc: ValidationError, messages: dict[str, str]) -> dict[str, str]:
     errors: dict[str, str] = {}
     for error in exc.errors():
         field = str(error["loc"][0])
-        errors.setdefault(field, messages.get(field, "Проверьте значение."))
+        errors.setdefault(field, field_error_message(error, messages.get(field, "Проверьте значение.")))
     return errors
 
 

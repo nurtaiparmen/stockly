@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pydantic import ValidationError
 
 from app.schemas.inventory import BatchCreate
+from app.schemas.text import field_error_message
 from app.services.money import parse_price_to_minor
 
 FIELD_MESSAGES = {
@@ -71,6 +72,6 @@ class BatchForm:
                 if error["type"] == "expiration_before_received":
                     errors[field] = EXPIRATION_BEFORE_RECEIVED_MESSAGE
                 else:
-                    errors.setdefault(field, FIELD_MESSAGES.get(field, "Проверьте значение."))
+                    errors.setdefault(field, field_error_message(error, FIELD_MESSAGES.get(field, "Проверьте значение.")))
             return None, errors
         return (None, errors) if errors else (data, {})

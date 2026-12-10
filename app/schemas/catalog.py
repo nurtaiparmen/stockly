@@ -5,6 +5,7 @@ from typing import Annotated, ClassVar, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.models.catalog import BARCODE_MAX_LENGTH, BARCODE_MIN_LENGTH, MAX_DISCOUNT_CAP_PERCENT
+from app.schemas.text import reject_control_characters
 
 MAX_PRICE_MINOR = 100_000_000_000  # 1 billion KZT
 MAX_DB_ID = 2**63 - 1
@@ -41,9 +42,11 @@ def normalize_barcode(value: str | None) -> str | None:
     return compact
 
 
-CategoryName = Annotated[str, Field(max_length=100), AfterValidator(_clean_text)]
-ProductName = Annotated[str, Field(max_length=200), AfterValidator(_clean_text)]
-Sku = Annotated[str, Field(max_length=64), AfterValidator(_clean_sku)]
+_NoControl = AfterValidator(reject_control_characters)  # checked first: PostgreSQL cannot store NUL
+
+CategoryName = Annotated[str, Field(max_length=100), _NoControl, AfterValidator(_clean_text)]
+ProductName = Annotated[str, Field(max_length=200), _NoControl, AfterValidator(_clean_text)]
+Sku = Annotated[str, Field(max_length=64), _NoControl, AfterValidator(_clean_sku)]
 DiscountCap = Annotated[int, Field(strict=True, ge=0, le=MAX_DISCOUNT_CAP_PERCENT)]
 PriceMinor = Annotated[int, Field(strict=True, gt=0, le=MAX_PRICE_MINOR)]
 Barcode = Annotated[str | None, Field(max_length=64), AfterValidator(normalize_barcode)]

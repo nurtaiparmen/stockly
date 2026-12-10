@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.exceptions import DuplicateStoreError, DuplicateStoreLoginError, StoreNotFoundError
 from app.models import Store
 from app.schemas.stores import StoreCreate, StoreCredentials
+from app.schemas.text import strip_control_characters
 from app.store_scope import bind_session_to_store
 
 
@@ -148,7 +149,7 @@ def clear_store_credentials(db: Session, store_id: int) -> Store:
 
 def authenticate_store(db: Session, login: str, password: str) -> Store | None:
     """The store that signs in with this login and password, or None (same answer for every kind of mistake)."""
-    key = login.strip().casefold()
+    key = strip_control_characters(login).strip().casefold()
     store = db.scalar(select(Store).where(Store.login_key == key)) if key else None
     if store is None or store.password_hash is None:
         verify_password(_DUMMY_HASH, password)

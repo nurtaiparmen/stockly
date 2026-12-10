@@ -383,3 +383,65 @@ def test_store_sign_in_works_on_postgres(engine: Engine) -> None:
         assert "Демо-магазин" not in client.get("/").text
         assert client.post("/logout").status_code == 303
         assert client.get("/api/v1/products").status_code == 401
+
+
+# --------------------------------------------------------------------------- NUL and other control characters
+# PostgreSQL refuses text containing NUL (SQLite accepts it), so these once answered 500 on Neon only.
+
+NUL = "\x00"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs", "expected"),
+    [
+        ("GET", "/products", {"params": {"q": NUL}}, 200),
+        ("GET", "/products/lookup", {"params": {"code": NUL}, "follow_redirects": False}, 303),
+        ("GET", "/api/v1/products", {"params": {"q": NUL}}, 200),
+        ("GET", "/api/v1/products", {"params": {"barcode": NUL}}, 200),
+        ("GET", "/api/v1/categories", {"params": {"q": NUL}}, 200),
+        ("POST", "/products/new", {"data": {"sku": NUL, "name": "x", "category_id": "1", "price": "100"}}, 422),
+        ("POST", "/stores", {"data": {"name": NUL}}, 422),
+        ("POST", "/api/v1/stores", {"json": {"name": NUL}}, 422),
+        ("POST", "/api/v1/categories", {"json": {"name": NUL, "max_discount_percent": 5}}, 422),
+        ("POST", "/batches/new", {"data": {"product_id": "1", "batch_code": NUL, "expiration_date": "2026-12-10",
+                                           "quantity_received": "5", "unit_cost": "100"}}, 422),
+        ("POST", "/login", {"data": {"login": NUL, "password": "x"}, "follow_redirects": False}, 303),  # no site password: just goes home
+    ],
+)
+def test_control_characters_never_reach_postgres(client: TestClient, method: str, path: str, kwargs: dict, expected: int) -> None:
+    _product(client)
+
+    response = client.request(method, path, **kwargs)
+
+    assert response.status_code == expected, response.text[:300]
+
+
+def test_store_sign_in_with_a_nul_login_is_just_a_wrong_login(engine: Engine) -> None:
+    import base64
+
+    application = create_app(Settings(database_url=POSTGRES_URL, password="owner-password"))
+    with TestClient(application, follow_redirects=False) as client:
+        page = client.post("/login", data={"login": f"shop{NUL}", "password": "x"})
+        api = client.get("/api/v1/products", headers={
+            "Authorization": "Basic " + base64.b64encode(f"shop{NUL}:x".encode()).decode()})
+
+    assert page.status_code == 401 and "Неверный логин или пароль." in page.text
+    assert api.status_code == 401
+
+
+def test_error_pages_never_leave_a_connection_open_on_postgres(engine: Engine) -> None:
+    """A closed Session reused by an error page used to open a transaction nobody closed (pool exhausted)."""
+    from tests.test_robustness import LEAK_PROBES
+
+    application = create_app(Settings(database_url=POSTGRES_URL))
+    with TestClient(application, raise_server_exceptions=False) as client:
+        _product(client)
+        for method, path, kwargs in LEAK_PROBES * 3:
+            response = client.request(method, path, **kwargs)
+            assert response.status_code < 500, path
+            assert application.state.engine.pool.checkedout() == 0, (method, path, response.status_code)
+    with engine.connect() as connection:
+        idle = connection.execute(
+            text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'")
+        ).scalar_one()
+    assert idle == 0

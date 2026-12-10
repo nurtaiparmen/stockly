@@ -55,12 +55,20 @@ def test_bootstrap_is_served_locally(client: TestClient) -> None:
     ],
 )
 def test_domain_errors_map_to_http(app: FastAPI, error, status_code: int, code: str) -> None:
-    @app.get("/_test/raise")
+    @app.get("/api/_test/raise")
     def _raise() -> None:
         raise error
 
+    @app.get("/_test/raise")
+    def _raise_on_a_page() -> None:
+        raise error
+
     with TestClient(app) as test_client:
-        response = test_client.get("/_test/raise")
+        response = test_client.get("/api/_test/raise")
+        page = test_client.get("/_test/raise")
 
     assert response.status_code == status_code
     assert response.json() == {"error": code, "detail": error.message}
+    # Outside /api/ the same error is a Russian page, not JSON.
+    assert page.status_code == status_code
+    assert page.headers["content-type"].startswith("text/html") and 'id="error-page"' in page.text

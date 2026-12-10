@@ -13,6 +13,8 @@ from app.models.stores import (
     STORE_NAME_MAX_LENGTH,
 )
 
+from app.schemas.text import reject_control_characters
+
 STORE_PASSWORD_MIN_LENGTH = 8
 STORE_PASSWORD_MAX_LENGTH = 128
 
@@ -43,8 +45,10 @@ def _clean_login(value: str) -> str:
     return cleaned
 
 
-StoreName = Annotated[str, Field(max_length=STORE_NAME_MAX_LENGTH), AfterValidator(_clean_name)]
-StoreAddress = Annotated[str, Field(max_length=STORE_ADDRESS_MAX_LENGTH), AfterValidator(_clean_address)]
+_NoControl = AfterValidator(reject_control_characters)  # checked first: PostgreSQL cannot store NUL
+
+StoreName = Annotated[str, Field(max_length=STORE_NAME_MAX_LENGTH), _NoControl, AfterValidator(_clean_name)]
+StoreAddress = Annotated[str, Field(max_length=STORE_ADDRESS_MAX_LENGTH), _NoControl, AfterValidator(_clean_address)]
 
 
 class StoreCreate(BaseModel):

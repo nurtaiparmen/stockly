@@ -8,6 +8,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from app.models.movements import REASON_MAX_LENGTH
 from app.schemas.catalog import MAX_DB_ID, PriceMinor
 from app.schemas.inventory import MAX_QUANTITY
+from app.schemas.text import reject_control_characters
 
 MovementType = Literal["sale", "write_off"]
 
@@ -23,7 +24,12 @@ def _clean_reason(value: str | None) -> str | None:
 
 Quantity = Annotated[int, Field(strict=True, gt=0, le=MAX_QUANTITY)]
 EntityId = Annotated[int, Field(strict=True, ge=1, le=MAX_DB_ID)]
-Reason = Annotated[str | None, Field(max_length=REASON_MAX_LENGTH), AfterValidator(_clean_reason)]
+Reason = Annotated[
+    str | None,
+    Field(max_length=REASON_MAX_LENGTH),
+    AfterValidator(reject_control_characters),
+    AfterValidator(_clean_reason),
+]
 
 
 class SaleCreate(BaseModel):

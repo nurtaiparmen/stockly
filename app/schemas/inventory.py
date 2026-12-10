@@ -17,6 +17,7 @@ from pydantic_core import PydanticCustomError
 
 from app.models.inventory import BATCH_CODE_MAX_LENGTH
 from app.schemas.catalog import MAX_DB_ID, PriceMinor
+from app.schemas.text import reject_control_characters
 
 MAX_QUANTITY = 1_000_000
 
@@ -44,7 +45,12 @@ def _clean_batch_code(value: str | None) -> str | None:
 
 
 IsoDate = Annotated[date, BeforeValidator(_parse_iso_date)]
-BatchCode = Annotated[str | None, Field(max_length=BATCH_CODE_MAX_LENGTH), AfterValidator(_clean_batch_code)]
+BatchCode = Annotated[
+    str | None,
+    Field(max_length=BATCH_CODE_MAX_LENGTH),
+    AfterValidator(reject_control_characters),
+    AfterValidator(_clean_batch_code),
+]
 QuantityReceived = Annotated[int, Field(strict=True, gt=0, le=MAX_QUANTITY)]
 QuantityOnHand = Annotated[int, Field(strict=True, ge=0, le=MAX_QUANTITY)]
 ProductId = Annotated[int, Field(strict=True, ge=1, le=MAX_DB_ID)]

@@ -49,6 +49,12 @@ To use a different file, set `FRESHPRICE_DATABASE_URL`, for example `sqlite:///.
 (PowerShell: `$env:FRESHPRICE_DATABASE_URL = "sqlite:///./dev.db"`, set it in the same window before `uvicorn`).
 The database file name and the `FRESHPRICE_*` environment variables keep their old names for now, so existing local data keeps working.
 
+### Errors and odd input
+
+- Pages (everything outside `/api/`) never answer raw JSON or "Internal Server Error": a wrong or outdated link, an id that does not exist, opening a form action directly or an unexpected failure shows a short Russian page with links back (404 «Страница не найдена», 422 «Неверная ссылка или данные», 405 «Действие недоступно», 500 «Что-то пошло не так»). The API keeps answering JSON (`{"error": "internal_error"}` for an unexpected failure); the traceback still goes to the server log.
+- Form mistakes (empty fields, letters in a quantity, a date like `01.12.2026`, too much to sell) re-show the form with a message next to the field.
+- Control characters (for example NUL pasted from another program) are refused in saved text with 422 «Уберите служебные (непечатаемые) символы…»; in searches and barcode/SKU lookups they are simply dropped. PostgreSQL cannot store NUL, so before this such input answered 500 on Neon.
+
 ## Several stores (pilot)
 
 One database can serve several stores. Every product, batch, sale and write-off belongs to exactly one store, and everything you do (barcode scan, adding products, receiving batches, FEFO sales, markdowns, write-offs, the dashboard) happens strictly inside the **active store**.
@@ -158,12 +164,38 @@ python -m app.seed --reset           # remove the demo products and add them aga
 python -m app.seed --reset-all --yes # erase EVERYTHING in the chosen store, then add the demo
 python -m app.seed --today 2026-12-24   # pretend today is another date
 python -m app.seed --store-id 2      # load the demo into store 2 (default: the oldest store, «Демо-магазин»)
+python -m app.seed --list-stores     # which store ids exist (with their logins and product counts)
+python -m app.seed --history-days 0  # deliveries only, no sales history: fastest (see "Demo on Neon")
 
 uvicorn app.main:app --reload        # same window, so it uses the same demo.db
 ```
 
 You can also pass the file directly instead of the environment variable: `python -m app.seed --database-url sqlite:///./demo.db`.
 To go back to your real data, close the window or run `Remove-Item Env:FRESHPRICE_DATABASE_URL`.
+
+After loading, the script prints a short check of what the store will show, for example:
+
+```
+Store on 2026-12-24: 35 active products, 48 batches with stock (ok 25, warning 9, critical 10, expired 4).
+Red zone (expired + expiring within 3 days): 14 batches, 337 units.
+Stock value at cost: 720 695 KZT; potential loss on expired stock: 15 600 KZT.
+```
+
+`--history-days N` (0-14, default 14) keeps sales and write-offs to the last N days plus today. With `0` only the deliveries are loaded: the batches are still healthy, expiring and expired, but the dashboard shows no sales yet.
+
+### Demo for a store or a pitch on Neon (one command)
+
+The full two-week history is about 3000 small database round trips: a few seconds locally, but a few minutes from a laptop to Neon. Pick the store, then load it (PowerShell, in the project folder with the venv active):
+
+```powershell
+$env:FRESHPRICE_DATABASE_URL = "postgresql://...neon connection string..."
+python -m app.seed --list-stores
+python -m app.seed --store-id 2 --today 2026-12-24 --reset          # full history (a few minutes)
+python -m app.seed --store-id 2 --today 2026-12-24 --reset --history-days 0   # about half a minute, no sales history
+Remove-Item Env:FRESHPRICE_DATABASE_URL
+```
+
+Run it the evening before or the morning of the demo: expiry statuses are counted from `--today`. A store that already has real products is refused unless you pass `--force` (better: use a separate demo store, created on `/stores`).
 
 How it stays safe:
 
@@ -265,7 +297,8 @@ Each test runs against its own in-memory SQLite database, with "today" fixed to 
 app/
   main.py          application factory, routers, error handling
   config.py        settings (env-driven dataclass)
-  seed.py          demo data and reset: python -m app.seed
+  seed.py          demo data, reset and store list: python -m app.seed
+  errors.py        error answers: Russian pages outside /api/, JSON in the API
   database.py      engine (SQLite or PostgreSQL), sessions, Base, init_db
   auth.py          optional sign-in: owner (STOCKLY_PASSWORD) or one store (its login)
   migrations.py    upgrade of older databases (stores, store sign-in columns), default store

@@ -465,3 +465,131 @@ def test_seeded_file_database_works_end_to_end_in_the_web_app(tmp_path: Path) ->
     assert lookup.status_code == 303 and card.status_code == 200 and CATALOG[0][0].name in card.text
     assert products.status_code == batches.status_code == movements.status_code == 200
     assert "Молоко" in products.text
+
+
+# --- History length, progress, summary and the store list (pitch helpers) ---
+
+
+def _statuses_on_hand(db: Session, today: date) -> set[str]:
+    return {batch.expiry_status for batch in inventory_service.list_batches(db, today, in_stock_only=True)}
+
+
+def test_without_history_the_demo_still_shows_every_expiry_status(empty_db: Session) -> None:
+    report = seed.seed_demo(empty_db, TODAY, history_days=0)
+
+    assert (report.products_created, report.batches_created) == (DEMO_PRODUCT_COUNT, 50)
+    assert (report.sales_recorded, report.write_offs_recorded) == (0, 0)
+    assert _count(empty_db, StockMovement) == 0
+    assert _statuses_on_hand(empty_db, TODAY) == {"ok", "warning", "critical", "expired"}
+    assert dashboard_service.stock_summary(empty_db, TODAY).red_alert_batches > 0
+
+
+def test_a_short_history_only_has_movements_in_its_window(empty_db: Session) -> None:
+    report = seed.seed_demo(empty_db, TODAY, history_days=3)
+
+    dates = set(empty_db.scalars(select(StockMovement.business_date)))
+    assert report.sales_recorded > 0
+    assert dates and min(dates) >= TODAY - timedelta(days=3) and max(dates) == TODAY
+    assert _statuses_on_hand(empty_db, TODAY) == {"ok", "warning", "critical", "expired"}
+
+
+def test_the_default_history_is_the_full_two_weeks(seeded_db: Session) -> None:
+    dates = set(seeded_db.scalars(select(StockMovement.business_date)))
+
+    assert seed.MAX_HISTORY_DAYS == 14
+    assert min(dates) == TODAY - timedelta(days=14)
+
+
+@pytest.mark.parametrize("days", [-1, 15, 100])
+def test_history_days_outside_the_demo_window_are_refused(empty_db: Session, days: int) -> None:
+    with pytest.raises(ValueError):
+        seed.seed_demo(empty_db, TODAY, history_days=days)
+    assert _count(empty_db, Product) == 0
+
+
+def test_progress_reports_every_simulated_day(empty_db: Session) -> None:
+    lines: list[str] = []
+
+    seed.seed_demo(empty_db, TODAY, progress=lines.append)
+
+    assert lines[0] == f"Catalog: {DEMO_PRODUCT_COUNT} products added, 0 already there."
+    assert lines[-1] == f"Day 15/15: {TODAY.isoformat()}"
+    assert all(line.isascii() for line in lines)
+
+
+def test_the_summary_matches_the_dashboard(seeded_db: Session) -> None:
+    summary = seed.summarize_store(seeded_db, TODAY)
+    stock = dashboard_service.stock_summary(seeded_db, TODAY)
+
+    assert summary.active_products == DEMO_PRODUCT_COUNT
+    assert sum(summary.by_status.values()) == summary.batches_on_hand > 0
+    assert set(summary.by_status) == {"ok", "warning", "critical", "expired"}
+    assert summary.red_zone_batches == stock.red_alert_batches == summary.by_status["critical"] + summary.by_status["expired"]
+    assert summary.stock_value_minor == stock.total_value_minor
+    assert all(line.isascii() for line in summary.lines(TODAY))
+
+
+def test_cli_prints_progress_and_a_pitch_ready_summary(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    url = _file_db(tmp_path)
+
+    assert seed.main(["--database-url", url, "--today", TODAY.isoformat()]) == 0
+
+    out = capsys.readouterr().out
+    assert "Day 15/15" in out and "Red zone (expired + expiring within 3 days):" in out
+    assert f"{DEMO_PRODUCT_COUNT} active products" in out and "expired " in out
+    assert out.isascii()
+
+
+def test_cli_history_days_zero_loads_deliveries_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    url = _file_db(tmp_path)
+
+    assert seed.main(["--database-url", url, "--today", TODAY.isoformat(), "--history-days", "0"]) == 0
+
+    assert "0 sales, 0 write-offs" in capsys.readouterr().out
+    assert (_count_in(url, Batch), _count_in(url, StockMovement)) == (50, 0)
+
+
+@pytest.mark.parametrize("value", ["15", "-1", "abc"])
+def test_cli_rejects_a_bad_history_length(value: str) -> None:
+    with pytest.raises(SystemExit) as error:
+        seed.main(["--database-url", "sqlite://", "--history-days", value])
+    assert error.value.code == 2
+
+
+def test_cli_lists_the_stores_with_logins_and_product_counts(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from app.schemas.stores import StoreCreate, StoreCredentials
+
+    url = _file_db(tmp_path)
+    assert seed.main(["--database-url", url, "--today", TODAY.isoformat(), "--history-days", "0"]) == 0
+    engine = create_db_engine(url)
+    with create_session_factory(engine)() as session:
+        store = stores_service.create_store(session, StoreCreate(name="Магнум Алмалы", address="ул. Фурманова, 10"))
+        stores_service.set_store_credentials(session, store.id, StoreCredentials(login="magnum", password="12345678"))
+    engine.dispose()
+    capsys.readouterr()
+
+    assert seed.main(["--database-url", url, "--list-stores"]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].split() == ["id", "products", "login", "store"]
+    assert lines[1].split()[:3] == ["1", str(DEMO_PRODUCT_COUNT), "-"]
+    assert lines[2].split()[:3] == ["2", "0", "magnum"] and "Магнум Алмалы — ул. Фурманова, 10" in lines[2]
+    assert _count_in(url, Product) == DEMO_PRODUCT_COUNT  # listing changes nothing
+
+
+def test_cli_seeds_the_chosen_store_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from app.schemas.stores import StoreCreate
+
+    url = _file_db(tmp_path)
+    engine = create_db_engine(url)
+    init_db(engine)
+    with create_session_factory(engine)() as session:
+        second = stores_service.create_store(session, StoreCreate(name="Второй")).id
+    engine.dispose()
+
+    assert seed.main(["--database-url", url, "--today", TODAY.isoformat(), "--store-id", str(second), "--history-days", "1"]) == 0
+    assert f"Store id {second}" in capsys.readouterr().out
+
+    seed.main(["--database-url", url, "--list-stores"])
+    rows = {line.split()[0]: line.split()[1] for line in capsys.readouterr().out.splitlines()[1:]}
+    assert rows == {"1": "0", str(second): str(DEMO_PRODUCT_COUNT)}

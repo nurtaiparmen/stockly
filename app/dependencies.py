@@ -99,6 +99,11 @@ def get_db(
         raise
     finally:
         session.close()
+        # An error page rendered after this point (422, a business error) must not touch the closed
+        # session: a closed Session silently opens a new connection and transaction that nobody
+        # closes, which exhausts the pool (seen on PostgreSQL). Such pages show no store in the header.
+        request.state.db = None
+        request.state.store = None
 
 
 def get_current_store(request: Request, _db: Session = Depends(get_db)) -> Store:

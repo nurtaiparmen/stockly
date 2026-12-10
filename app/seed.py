@@ -3,6 +3,8 @@
     python -m app.seed                     add the demo catalog (does nothing if it is already there)
     python -m app.seed --reset             remove the demo rows, then add them again with fresh dates
     python -m app.seed --reset-all --yes   erase EVERYTHING in the chosen store, then add the demo data
+    python -m app.seed --list-stores       show the stores (id, login, products) and exit
+    python -m app.seed --store-id 2 --history-days 0   a quick demo without sales history (~300 round trips instead of ~3000)
 
 The data always goes into ONE store: `--store-id N`, or the default store (the oldest one) when omitted.
 Other stores are never touched. Use `--database-url sqlite:///./demo.db` (or FRESHPRICE_DATABASE_URL)
@@ -20,13 +22,18 @@ How it stays safe:
   to keep the expiry statuses fresh.
 
 The history is simulated day by day with the real services (receiving, strict FEFO sales,
-write-offs), so every stock level, movement and cost in the demo is consistent.
+write-offs), so every stock level, movement and cost in the demo is consistent. `--history-days N`
+(0-14, default 14) limits sales and write-offs to the last N days plus today; 0 means deliveries only.
+The full history is ~3000 small database round trips: seconds locally, a few minutes against a
+remote PostgreSQL (Neon) from a laptop. After loading, a summary shows the batches on hand by expiry
+status, so you can check the demo is ready to show.
 """
 
 import argparse
 import random
 import sys
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -36,10 +43,11 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.database import create_db_engine, create_session_factory, init_db
 from app.exceptions import DuplicateBarcodeError
-from app.models import Batch, Category, Product, StockMovement
+from app.models import Batch, Category, Product, StockMovement, Store
 from app.schemas.catalog import CategoryCreate, ProductCreate
 from app.schemas.inventory import BatchCreate
 from app.services import catalog as catalog_service
+from app.services import dashboard as dashboard_service
 from app.services import inventory as inventory_service
 from app.services import movements as movement_service
 from app.services import stores as stores_service
@@ -47,6 +55,7 @@ from app.store_scope import bind_session_to_store
 
 DEMO_SKU_PREFIX = "DEMO-"
 HALF_DAY_FACTOR = 0.5  # today's sales are counted for half a trading day
+MAX_HISTORY_DAYS = 14  # the demo batches were received at most 14 days ago
 
 
 # --- Barcodes ---
@@ -252,12 +261,23 @@ def _daily_quantity(rng: random.Random, daily_sales: int, days_ago: int) -> int:
     return round(quantity)
 
 
-def seed_demo(db: Session, today: date) -> SeedReport:
+def seed_demo(
+    db: Session,
+    today: date,
+    history_days: int = MAX_HISTORY_DAYS,
+    progress: Callable[[str], None] | None = None,
+) -> SeedReport:
     """Add the demo catalog with a simulated history ending on `today`.
 
+    Sales and write-offs are simulated for the last `history_days` days plus today (0 = none:
+    only the deliveries, which still leaves healthy, expiring and expired batches on hand).
     A demo product that already exists is skipped completely (its batches and movements are
     left as they are), so running this twice changes nothing the second time.
+    `progress` receives short ASCII status lines (the CLI prints them).
     """
+    if not 0 <= history_days <= MAX_HISTORY_DAYS:
+        raise ValueError(f"history_days must be 0 to {MAX_HISTORY_DAYS}")
+    report = progress or (lambda _line: None)
     categories_created = 0
     categories: dict[str, Category] = {}
     for name, max_discount in DEMO_CATEGORIES.items():
@@ -284,6 +304,7 @@ def seed_demo(db: Session, today: date) -> SeedReport:
             # A real product already owns this barcode: keep the demo product without one.
             product = catalog_service.create_product(db, ProductCreate(**data))
         products.append((spec, product.id))
+    report(f"Catalog: {len(products)} products added, {skipped} already there.")
 
     batch_ids: dict[int, list[int | None]] = {product_id: [None] * len(spec.batches) for spec, product_id in products}
     # Seeded by the product name, so the same catalog always gets the same history.
@@ -291,8 +312,11 @@ def seed_demo(db: Session, today: date) -> SeedReport:
     batches_created = sales_recorded = write_offs_recorded = 0
     oldest = max((batch.received_days_ago for spec, _ in products for batch in spec.batches), default=0)
 
-    for days_ago in range(oldest, -1, -1):  # oldest day first
+    for step, days_ago in enumerate(range(oldest, -1, -1), start=1):  # oldest day first
         day = today - timedelta(days=days_ago)
+        with_history = 0 < history_days and days_ago <= history_days
+        if products:
+            report(f"Day {step}/{oldest + 1}: {day.isoformat()}")
         for spec, product_id in products:
             # 1. Deliveries of the day.
             for index, batch in enumerate(spec.batches):
@@ -312,6 +336,8 @@ def seed_demo(db: Session, today: date) -> SeedReport:
                 )
                 batch_ids[product_id][index] = received.id
                 batches_created += 1
+            if not with_history:
+                continue
             # 2. Sales of the day, strict FEFO as of that day, never more than is on the shelf.
             quantity = min(
                 _daily_quantity(rngs[product_id], spec.daily_sales, days_ago),
@@ -340,6 +366,66 @@ def seed_demo(db: Session, today: date) -> SeedReport:
         sales_recorded=sales_recorded,
         write_offs_recorded=write_offs_recorded,
     )
+
+
+# --- What the demo looks like ---
+
+
+@dataclass(frozen=True)
+class DemoSummary:
+    """The chosen store's stock as of `today`: what the dashboard and the red zone will show."""
+
+    active_products: int
+    batches_on_hand: int
+    by_status: dict[str, int]  # ok / warning / critical / expired -> batches with stock on hand
+    red_zone_batches: int
+    red_zone_units: int
+    stock_value_minor: int
+    expired_loss_minor: int
+
+    def lines(self, today: date) -> list[str]:
+        """ASCII only (any Windows console)."""
+        statuses = ", ".join(f"{name} {self.by_status.get(name, 0)}" for name in ("ok", "warning", "critical", "expired"))
+        return [
+            f"Store on {today.isoformat()}: {self.active_products} active products, "
+            f"{self.batches_on_hand} batches with stock ({statuses}).",
+            f"Red zone (expired + expiring within 3 days): {self.red_zone_batches} batches, {self.red_zone_units} units.",
+            f"Stock value at cost: {_tenge(self.stock_value_minor)} KZT; "
+            f"potential loss on expired stock: {_tenge(self.expired_loss_minor)} KZT.",
+        ]
+
+
+def _tenge(minor: int) -> str:
+    return f"{minor // 100:,}".replace(",", " ")
+
+
+def summarize_store(db: Session, today: date) -> DemoSummary:
+    on_hand = inventory_service.list_batches(db, today, in_stock_only=True)
+    stock = dashboard_service.stock_summary(db, today)
+    active = db.scalar(select(func.count(Product.id)).where(Product.is_active.is_(True)))
+    return DemoSummary(
+        active_products=active,
+        batches_on_hand=len(on_hand),
+        by_status=dict(Counter(batch.expiry_status for batch in on_hand)),
+        red_zone_batches=stock.red_alert_batches,
+        red_zone_units=stock.expired_units + stock.critical_units,
+        stock_value_minor=stock.total_value_minor,
+        expired_loss_minor=stock.expired_loss_minor,
+    )
+
+
+def list_stores(engine) -> list[tuple[int, str, str | None, int]]:  # noqa: ANN001
+    """(id, label, login, products) of every store. Plain Core queries: no store binding needed."""
+    stores, products = Store.__table__, Product.__table__
+    counts = select(products.c.store_id, func.count().label("n")).group_by(products.c.store_id).subquery()
+    query = (
+        select(stores.c.id, stores.c.name, stores.c.address, stores.c.login, func.coalesce(counts.c.n, 0))
+        .outerjoin(counts, counts.c.store_id == stores.c.id)
+        .order_by(stores.c.id)
+    )
+    with engine.connect() as connection:
+        rows = connection.execute(query).all()
+    return [(id_, f"{name} — {address}" if address else name, login, n) for id_, name, address, login, n in rows]
 
 
 # --- Reset ---
@@ -407,7 +493,26 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--store-id", type=int, help="store to load the demo into (default: the default, i.e. oldest, store)"
     )
+    parser.add_argument(
+        "--history-days",
+        type=int,
+        default=MAX_HISTORY_DAYS,
+        choices=range(0, MAX_HISTORY_DAYS + 1),
+        metavar=f"0-{MAX_HISTORY_DAYS}",
+        help=f"days of simulated sales and write-offs before today (default {MAX_HISTORY_DAYS}; 0 = deliveries only, fastest)",
+    )
+    parser.add_argument("--list-stores", action="store_true", help="list the stores (id, login, products) and exit")
     return parser
+
+
+def _print_stores(engine) -> None:  # noqa: ANN001
+    # Store names are Cyrillic: never crash on a console or file that cannot show a character.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    rows = list_stores(engine)
+    print(f"{'id':>4}  {'products':>8}  {'login':<20}  store")
+    for store_id, label, login, products in rows:
+        print(f"{store_id:>4}  {products:>8}  {(login or '-'):<20}  {label}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -432,6 +537,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     # seconds instead of minutes. Only an operating-system crash mid-load could hurt it (just reload).
     if engine.dialect.name == "sqlite":
         event.listen(engine, "connect", lambda connection, _record: connection.execute("PRAGMA synchronous=OFF"))
+    if args.list_stores:
+        try:
+            init_db(engine)
+            _print_stores(engine)
+        finally:
+            engine.dispose()
+        return 0
     session = create_session_factory(engine)()
     try:
         init_db(engine)
@@ -459,7 +571,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "--reset-all --yes to start clean, or --force to mix the demo in."
             )
             return 2
-        report = seed_demo(session, today)
+        report = seed_demo(session, today, history_days=args.history_days, progress=lambda line: print(line, flush=True))
+        summary = summarize_store(session, today)
     finally:
         session.close()
         engine.dispose()
@@ -474,6 +587,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{report.write_offs_recorded} write-offs"
             + (f" ({report.products_skipped} products already existed and were skipped)." if report.products_skipped else ".")
         )
+    for line in summary.lines(today):
+        print(line)
     return 0
 
 

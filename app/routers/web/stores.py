@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import request_principal
 from app.dependencies import STORE_COOKIE_NAME, get_db, parse_store_id
+from app.errors import render_error_page
 from app.exceptions import DuplicateStoreError, DuplicateStoreLoginError, StoreNotFoundError
 from app.models import Store
 from app.models.stores import (
@@ -23,6 +24,7 @@ from app.models.stores import (
     STORE_NAME_MAX_LENGTH,
 )
 from app.schemas.stores import STORE_PASSWORD_MAX_LENGTH, STORE_PASSWORD_MIN_LENGTH, StoreCreate, StoreCredentials
+from app.schemas.text import field_error_message
 from app.services import stores as stores_service
 from app.templating import safe_return_path, templates
 
@@ -62,8 +64,11 @@ class StoreForm:
         try:
             return StoreCreate(name=self.name, address=self.address), {}
         except ValidationError as exc:
-            fields = {str(error["loc"][0]) for error in exc.errors()}
-            return None, {field: FIELD_MESSAGES[field] for field in fields}
+            errors: dict[str, str] = {}
+            for error in exc.errors():
+                field = str(error["loc"][0])
+                errors.setdefault(field, field_error_message(error, FIELD_MESSAGES[field]))
+            return None, errors
 
 
 @dataclass
@@ -90,9 +95,7 @@ def _is_owner(request: Request) -> bool:
 
 def _forbidden(request: Request) -> HTMLResponse:
     """403 page for a store sign-in. Lists nothing: the header shows only the signed-in store."""
-    return templates.TemplateResponse(
-        request, "errors/forbidden.html", {"message": FORBIDDEN_MESSAGE}, status_code=status.HTTP_403_FORBIDDEN
-    )
+    return render_error_page(request, status.HTTP_403_FORBIDDEN, FORBIDDEN_MESSAGE)
 
 
 def remember_store(response: Response, request: Request, store: Store) -> None:
