@@ -2,16 +2,19 @@
 
     python -m app.seed                     add the demo catalog (does nothing if it is already there)
     python -m app.seed --reset             remove the demo rows, then add them again with fresh dates
-    python -m app.seed --reset-all --yes   erase EVERYTHING in the database, then add the demo data
+    python -m app.seed --reset-all --yes   erase EVERYTHING in the chosen store, then add the demo data
 
-Use `--database-url sqlite:///./demo.db` (or FRESHPRICE_DATABASE_URL) to keep the demo in its own file.
+The data always goes into ONE store: `--store-id N`, or the default store (the oldest one) when omitted.
+Other stores are never touched. Use `--database-url sqlite:///./demo.db` (or FRESHPRICE_DATABASE_URL)
+to keep the demo in its own file.
 
 How it stays safe:
 - Every demo product has a SKU starting with `DEMO-`. `--reset` deletes only those products with
-  their batches and movements; your own products are never touched.
-- By default the script refuses to add demo data to a database that already holds non-demo
+  their batches and movements (in the chosen store); your own products are never touched.
+- By default the script refuses to add demo data to a store that already holds non-demo
   products (pass `--force` to mix them anyway).
-- Categories are shared: an existing category with the same name is reused and never deleted.
+- Categories are shared by all stores: an existing category with the same name is reused and is
+  never deleted while any product of any store still uses it.
 - Re-running without `--reset` is a no-op: a demo product that already exists is skipped whole.
 - Dates are relative to `--today` (default: the real date), so run `--reset` before each demo day
   to keep the expiry statuses fresh.
@@ -39,6 +42,8 @@ from app.schemas.inventory import BatchCreate
 from app.services import catalog as catalog_service
 from app.services import inventory as inventory_service
 from app.services import movements as movement_service
+from app.services import stores as stores_service
+from app.store_scope import bind_session_to_store
 
 DEMO_SKU_PREFIX = "DEMO-"
 HALF_DAY_FACTOR = 0.5  # today's sales are counted for half a trading day
@@ -358,12 +363,15 @@ def reset_demo(db: Session) -> ResetReport:
 
 
 def reset_all(db: Session) -> ResetReport:
-    """Erase every movement, batch, product and category (the tables stay), in one transaction."""
+    """Erase every movement, batch and product of the session's store (the tables stay), in one
+    transaction. Other stores are untouched; categories nobody uses any more are removed too."""
     try:
         movements = db.execute(delete(StockMovement)).rowcount
         batches = db.execute(delete(Batch)).rowcount
         products = db.execute(delete(Product)).rowcount
-        db.execute(delete(Category))
+        # Deliberately on the bare table, so products of OTHER stores still count as "in use".
+        used_by_any_store = select(Product.__table__.c.category_id)
+        db.execute(delete(Category).where(Category.id.not_in(used_by_any_store)))
         db.commit()
     except Exception:
         db.rollback()
@@ -383,7 +391,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--reset", action="store_true", help="remove the demo products (SKU DEMO-*) first, then add them again"
     )
     parser.add_argument(
-        "--reset-all", action="store_true", help="erase ALL data in the database first (needs --yes), then add the demo"
+        "--reset-all",
+        action="store_true",
+        help="erase ALL data of the chosen store first (needs --yes; other stores are kept), then add the demo",
     )
     parser.add_argument("--yes", action="store_true", help="confirm --reset-all")
     parser.add_argument(
@@ -394,6 +404,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="SQLite URL, default: FRESHPRICE_DATABASE_URL or the project's freshprice.db",
     )
     parser.add_argument("--today", help="seed date as YYYY-MM-DD (default: today)")
+    parser.add_argument(
+        "--store-id", type=int, help="store to load the demo into (default: the default, i.e. oldest, store)"
+    )
     return parser
 
 
@@ -421,9 +434,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     session = create_session_factory(engine)()
     try:
         init_db(engine)
+        if args.store_id is None:
+            store = stores_service.use_default_store(session)
+        else:
+            store = stores_service.find_store(session, args.store_id)
+            if store is None:
+                print(f"Error: store {args.store_id} does not exist.")
+                return 2
+            bind_session_to_store(session, store.id)
+        print(f"Store id {store.id}")  # ASCII only: safe for any Windows console
         if args.reset_all:
             erased = reset_all(session)
-            print(f"Erased everything: {erased.products_deleted} products, {erased.batches_deleted} batches, "
+            print(f"Erased everything in this store: {erased.products_deleted} products, {erased.batches_deleted} batches, "
                   f"{erased.movements_deleted} movements.")
         elif args.reset:
             removed = reset_demo(session)
@@ -431,9 +453,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                   f"{removed.movements_deleted} movements.")
         if has_non_demo_products(session) and not args.force:
             print(
-                "This database already has products that are not demo data, so nothing was added.\n"
-                "Use a separate file (--database-url sqlite:///./demo.db), --reset-all --yes to start clean, "
-                "or --force to mix the demo in."
+                "This store already has products that are not demo data, so nothing was added.\n"
+                "Use a separate file (--database-url sqlite:///./demo.db) or another store (--store-id), "
+                "--reset-all --yes to start clean, or --force to mix the demo in."
             )
             return 2
         report = seed_demo(session, today)

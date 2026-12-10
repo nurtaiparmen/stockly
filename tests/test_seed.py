@@ -21,6 +21,7 @@ from app.services import catalog as catalog_service
 from app.services import dashboard as dashboard_service
 from app.services import inventory as inventory_service
 from app.services import movements as movement_service
+from app.services import stores as stores_service
 from tests.conftest import TEST_TODAY as TODAY
 
 CATALOG = seed.numbered_catalog()
@@ -31,6 +32,7 @@ def _session(url: str = "sqlite://") -> Iterator[Session]:
     engine = create_db_engine(url)
     init_db(engine)
     session = create_session_factory(engine)()
+    stores_service.use_default_store(session)
     try:
         yield session
     finally:
@@ -338,6 +340,7 @@ def _count_in(url: str, model) -> int:
     engine = create_db_engine(url)
     try:
         with create_session_factory(engine)() as session:
+            stores_service.use_default_store(session)
             return _count(session, model)
     finally:
         engine.dispose()
@@ -379,6 +382,7 @@ def test_cli_refuses_to_mix_the_demo_into_real_data_unless_forced(tmp_path: Path
     engine = create_db_engine(url)
     init_db(engine)
     with create_session_factory(engine)() as session:
+        stores_service.use_default_store(session)
         _real_product(session)
     engine.dispose()
     base = ["--database-url", url, "--today", TODAY.isoformat()]
@@ -394,6 +398,7 @@ def test_cli_refuses_to_mix_the_demo_into_real_data_unless_forced(tmp_path: Path
     assert _count_in(url, Product) == DEMO_PRODUCT_COUNT + 1
     engine = create_db_engine(url)
     with create_session_factory(engine)() as session:
+        stores_service.use_default_store(session)
         assert session.scalar(select(func.count(Product.id)).where(Product.sku == "REAL-1")) == 1
     engine.dispose()
 
@@ -403,6 +408,7 @@ def test_cli_reset_all_needs_confirmation_and_starts_clean(tmp_path: Path, capsy
     engine = create_db_engine(url)
     init_db(engine)
     with create_session_factory(engine)() as session:
+        stores_service.use_default_store(session)
         _real_product(session)
     engine.dispose()
     base = ["--database-url", url, "--today", TODAY.isoformat(), "--reset-all"]
@@ -416,6 +422,7 @@ def test_cli_reset_all_needs_confirmation_and_starts_clean(tmp_path: Path, capsy
     assert _count_in(url, Product) == DEMO_PRODUCT_COUNT
     engine = create_db_engine(url)
     with create_session_factory(engine)() as session:
+        stores_service.use_default_store(session)
         assert session.scalar(select(func.count(Product.id)).where(Product.sku == "REAL-1")) == 0
     engine.dispose()
 

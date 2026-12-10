@@ -491,8 +491,9 @@ def _raw_movement(db: Session, default_product_id: int, default_batch_id: int, /
     db.execute(
         text(
             "INSERT INTO stock_movements (product_id, batch_id, movement_type, quantity, unit_price_minor, "
-            "unit_cost_minor, business_date, created_at) VALUES (:product_id, :batch_id, :movement_type, "
-            ":quantity, :unit_price_minor, :unit_cost_minor, :business_date, :created_at)"
+            "unit_cost_minor, business_date, created_at, store_id) VALUES (:product_id, :batch_id, "
+            ":movement_type, :quantity, :unit_price_minor, :unit_cost_minor, :business_date, :created_at, "
+            "(SELECT MIN(id) FROM stores))"
         ),
         values,
     )

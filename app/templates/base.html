@@ -22,6 +22,38 @@
 <nav class="navbar navbar-expand-lg bg-success" data-bs-theme="dark" id="main-navbar">
     <div class="container">
         <a class="navbar-brand fw-semibold" href="{{ url_for('dashboard') }}">Stockly</a>
+        {# Active store: every scan, product, batch, markdown and write-off belongs to it. #}
+        {% if current_store %}
+        <div class="dropdown ms-2" id="store-switcher">
+            <button class="btn btn-sm btn-outline-light dropdown-toggle store-toggle" type="button"
+                    id="store-switcher-button" data-bs-toggle="dropdown" aria-expanded="false"
+                    title="{{ current_store.label }}">
+                <span class="visually-hidden">Магазин:</span> {{ current_store.name }}
+            </button>
+            <ul class="dropdown-menu store-menu" aria-labelledby="store-switcher-button">
+                <li><h6 class="dropdown-header">Магазин</h6></li>
+                {% for store in store_options %}
+                <li>
+                    <form method="post" action="{{ url_for('store_switch') }}">
+                        <input type="hidden" name="store_id" value="{{ store.id }}">
+                        <input type="hidden" name="next" value="{{ store_return_path }}">
+                        <button class="dropdown-item {% if store.id == current_store.id %}active{% endif %}"
+                                type="submit" {% if store.id == current_store.id %}aria-current="true"{% endif %}>
+                            <span class="d-block text-truncate">{{ store.name }}</span>
+                            {% if store.address %}<small class="d-block text-truncate opacity-75">{{ store.address }}</small>{% endif %}
+                        </button>
+                    </form>
+                </li>
+                {% endfor %}
+                <li><hr class="dropdown-divider"></li>
+                <li>
+                    <button class="dropdown-item" type="button" data-bs-toggle="modal"
+                            data-bs-target="#new-store-modal">+ Новый магазин</button>
+                </li>
+                <li><a class="dropdown-item" href="{{ url_for('store_list') }}">Все магазины</a></li>
+            </ul>
+        </div>
+        {% endif %}
         {# Phones: one tap from the header to the camera; the read code goes through the navbar lookup form. #}
         {% block nav_scan %}
         {{ scan_button("nav-lookup-code", variant="light", icon_only=true, extra_class="d-lg-none ms-auto me-2") }}
@@ -81,8 +113,42 @@
 
 {{ scanner_modal() }}
 
+{% if current_store %}
+<div class="modal fade" id="new-store-modal" tabindex="-1" aria-labelledby="new-store-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form class="modal-content" method="post" action="{{ url_for('store_create') }}" id="new-store-form">
+            <div class="modal-header">
+                <h2 class="modal-title h5" id="new-store-title">Новый магазин</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрыть"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label" for="modal-store-name">Название</label>
+                    <input class="form-control" id="modal-store-name" name="name" maxlength="120" required>
+                </div>
+                <div class="mb-1">
+                    <label class="form-label" for="modal-store-address">Адрес</label>
+                    <input class="form-control" id="modal-store-address" name="address" maxlength="255"
+                           autocomplete="street-address">
+                </div>
+                <div class="form-text">После создания магазин сразу станет активным.</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Отмена</button>
+                <button type="submit" class="btn btn-success">Создать и выбрать</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
 <script src="{{ url_for('static', path='vendor/bootstrap/bootstrap.bundle.min.js') }}"></script>
 <script src="{{ url_for('static', path='js/scanner.js') }}"></script>
 <script src="{{ url_for('static', path='js/pwa.js') }}" data-sw-url="{{ url_for('pwa_service_worker') }}"></script>
+<script>
+    document.getElementById('new-store-modal')?.addEventListener('shown.bs.modal', function () {
+        document.getElementById('modal-store-name').focus();
+    });
+</script>
 </body>
 </html>

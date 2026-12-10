@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.dependencies import get_today
 from app.main import create_app
+from app.services import stores as stores_service
 
 TEST_TODAY = date(2026, 12, 1)
 
@@ -32,6 +33,7 @@ def client(app: FastAPI) -> Iterator[TestClient]:
 def db_session(app: FastAPI, client: TestClient) -> Iterator[Session]:
     """Direct session on the same database the client uses."""
     session: Session = app.state.session_factory()
+    stores_service.use_default_store(session)  # same store as a web/API request without a choice
     try:
         yield session
     finally:

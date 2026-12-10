@@ -87,3 +87,21 @@ class NoPriceChangeSuggestedError(ConflictError):
     """There is no price change to apply: the current suggestion is to keep the price."""
 
     code = "no_price_change"
+
+
+class StoreNotFoundError(NotFoundError):
+    """The requested store does not exist."""
+
+    code = "store_not_found"
+
+
+class DuplicateStoreError(ConflictError):
+    """A store with the same name at the same address already exists."""
+
+    code = "duplicate_store"
+
+
+class InvalidStoreIdError(BusinessRuleError):
+    """The X-Store-Id header is not a valid store id."""
+
+    code = "invalid_store_id"

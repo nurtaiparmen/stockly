@@ -227,7 +227,7 @@ def test_status_is_not_a_database_column(db_session: Session) -> None:
 
     assert columns == {
         "id", "product_id", "batch_code", "received_date", "expiration_date",
-        "quantity_received", "quantity_on_hand", "unit_cost_minor", "created_at",
+        "quantity_received", "quantity_on_hand", "unit_cost_minor", "created_at", "store_id",
     }  # fmt: skip
 
 

@@ -196,3 +196,17 @@ code {
         justify-content: flex-start !important;
     }
 }
+
+/* Store switcher in the header */
+.store-toggle {
+    max-width: 9.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+
+.store-menu {
+    min-width: 14rem;
+    max-width: min(20rem, 92vw);
+}

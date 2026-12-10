@@ -1,9 +1,34 @@
 """Jinja2 environment shared by all HTML routers."""
 
 from pathlib import Path
+from typing import Any
 
+from fastapi import Request
 from fastapi.templating import Jinja2Templates
+
+from app.services import stores as stores_service
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
-templates = Jinja2Templates(directory=TEMPLATES_DIR)
+# Pages that are safe to come back to after switching store (no record id in the address).
+RETURN_PATHS = ("/", "/products", "/batches", "/movements")
+
+
+def safe_return_path(value: str | None) -> str:
+    """Where to go after switching store: one of the list pages, never an outside address."""
+    path = (value or "").split("?", 1)[0].split("#", 1)[0]
+    return path if path in RETURN_PATHS else "/"
+
+
+def _store_context(request: Request) -> dict[str, Any]:
+    """Variables for the store switcher in the page header, available in every template."""
+    store = getattr(request.state, "store", None)
+    session = getattr(request.state, "db", None)
+    return {
+        "current_store": store,
+        "store_options": stores_service.list_stores(session) if session is not None and store is not None else [],
+        "store_return_path": safe_return_path(request.url.path),
+    }
+
+
+templates = Jinja2Templates(directory=TEMPLATES_DIR, context_processors=[_store_context])

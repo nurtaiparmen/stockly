@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+
+{% block title %}Магазины{% endblock %}
+
+{% macro invalid(field) %}{% if field in errors %}is-invalid{% endif %}{% endmacro %}
+{% macro feedback(field) %}{% if field in errors %}<div class="invalid-feedback">{{ errors[field] }}</div>{% endif %}{% endmacro %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-lg-7">
+        <h1 class="h3 mb-3">Магазины</h1>
+        <p class="text-secondary">
+            У каждого магазина свои товары, партии, продажи и списания: данные разных магазинов не смешиваются.
+            Выбранный магазин запоминается на этом устройстве.
+        </p>
+
+        {% if error_message %}
+        <div class="alert alert-danger" role="alert" id="store-error">{{ error_message }}</div>
+        {% endif %}
+
+        <div class="list-group shadow-sm" id="store-list">
+            {% for store in stores %}
+            {% set is_active = current_store is not none and store.id == current_store.id %}
+            <div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2 {% if is_active %}list-group-item-success{% endif %}"
+                 data-store-id="{{ store.id }}">
+                <div>
+                    <div class="fw-semibold">
+                        {{ store.name }}
+                        {% if is_active %}<span class="badge text-bg-success ms-1">Активен</span>{% endif %}
+                    </div>
+                    <div class="small text-secondary">{{ store.address or "Адрес не указан" }}</div>
+                </div>
+                {% if not is_active %}
+                <form method="post" action="{{ url_for('store_switch') }}">
+                    <input type="hidden" name="store_id" value="{{ store.id }}">
+                    <input type="hidden" name="next" value="/">
+                    <button class="btn btn-sm btn-outline-success" type="submit">Выбрать</button>
+                </form>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <h2 class="h5 mb-3">Новый магазин</h2>
+        {% if errors %}
+        <div class="alert alert-danger" role="alert">Магазин не создан. Исправьте отмеченные поля.</div>
+        {% endif %}
+        <form class="bg-white rounded-3 shadow-sm p-3 p-md-4" method="post" novalidate id="store-form"
+              action="{{ url_for('store_create') }}">
+            <div class="mb-3">
+                <label class="form-label" for="store-name">Название</label>
+                <input class="form-control {{ invalid('name') }}" id="store-name" name="name" maxlength="120"
+                       value="{{ form.name }}" required>
+                {{ feedback('name') }}
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="store-address">Адрес</label>
+                <input class="form-control {{ invalid('address') }}" id="store-address" name="address" maxlength="255"
+                       value="{{ form.address }}" autocomplete="street-address">
+                {{ feedback('address') }}
+                <div class="form-text">Необязательно, но помогает отличить магазины с одинаковым названием.</div>
+            </div>
+            <button class="btn btn-success" type="submit">Создать и выбрать</button>
+        </form>
+    </div>
+</div>
+{% endblock %}

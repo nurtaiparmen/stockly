@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, Engine, MetaData, create_engine, event, inspect, text
+from sqlalchemy import DateTime, Engine, MetaData, create_engine, event
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -67,28 +67,11 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 
 def init_db(engine: Engine) -> None:
+    """Create or upgrade the schema, and make sure at least one store exists."""
     # Import models so every table is registered on Base.metadata.
     import app.models  # noqa: F401
+    from app.migrations import ensure_default_store, upgrade_schema
 
+    upgrade_schema(engine)  # a single-store database becomes multi-store (existing rows -> default store)
     Base.metadata.create_all(engine)
-    _upgrade_products_table(engine)
-
-
-def _upgrade_products_table(engine: Engine) -> None:
-    """Add the barcode and market price columns to a products table created before they existed.
-
-    `create_all` never alters existing tables, and the MVP has no migration tool.
-    """
-    columns = {column["name"] for column in inspect(engine).get_columns("products")}
-    with engine.begin() as connection:
-        if "barcode" not in columns:
-            connection.execute(text("ALTER TABLE products ADD COLUMN barcode VARCHAR(14)"))
-            connection.execute(text("CREATE UNIQUE INDEX uq_products_barcode ON products (barcode)"))
-        if "market_price_minor" not in columns:
-            connection.execute(
-                text(
-                    "ALTER TABLE products ADD COLUMN market_price_minor INTEGER "
-                    "CONSTRAINT ck_products_market_price_minor_positive "
-                    "CHECK (market_price_minor IS NULL OR market_price_minor > 0)"
-                )
-            )
+    ensure_default_store(engine)

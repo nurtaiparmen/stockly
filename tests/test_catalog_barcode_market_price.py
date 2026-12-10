@@ -531,7 +531,10 @@ def test_init_db_upgrades_a_database_created_before_the_new_columns(tmp_path) ->
     with engine.begin() as connection:
         connection.execute(text(f"UPDATE products SET barcode = '{MILK_BARCODE}', market_price_minor = 100"))
         connection.execute(
-            text("INSERT INTO products VALUES (2, 'B', 'b', 'b', 1, 100, 1, NULL, NULL)")
+            text(
+                "INSERT INTO products (id, sku, name, name_key, category_id, price_minor, is_active, store_id) "
+                "VALUES (2, 'B', 'b', 'b', 1, 100, 1, (SELECT MIN(id) FROM stores))"
+            )
         )
     with pytest.raises(IntegrityError):
         with engine.begin() as connection:

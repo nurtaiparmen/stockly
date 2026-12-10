@@ -21,6 +21,7 @@ ProductPathId = Annotated[int, Path(ge=1, le=MAX_DB_ID)]
 
 SUCCESS_MESSAGES = {
     "expired_none": "Просроченных партий с остатком нет — списывать нечего.",
+    "store_created": "Магазин создан и выбран: новые товары, партии, продажи и списания пойдут в него.",
 }
 
 

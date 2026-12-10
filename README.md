@@ -39,6 +39,7 @@ uvicorn app.main:app --reload
 - Products: http://127.0.0.1:8000/products (a product card is `/products/{id}`)
 - Batches: http://127.0.0.1:8000/batches (receive a batch: `/batches/new`)
 - Sales and write-offs: http://127.0.0.1:8000/movements
+- Stores: http://127.0.0.1:8000/stores (the active store is chosen in the page header on every page)
 - API docs: http://127.0.0.1:8000/docs
 - Health check: http://127.0.0.1:8000/api/v1/health
 - PWA: `/manifest.json`, `/sw.js`
@@ -47,6 +48,27 @@ The SQLite database file `freshprice.db` is created in the project root on first
 To use a different file, set `FRESHPRICE_DATABASE_URL`, for example `sqlite:///./dev.db`
 (PowerShell: `$env:FRESHPRICE_DATABASE_URL = "sqlite:///./dev.db"`, set it in the same window before `uvicorn`).
 The database file name and the `FRESHPRICE_*` environment variables keep their old names for now, so existing local data keeps working.
+
+## Several stores (pilot)
+
+One database can serve several stores. Every product, batch, sale and write-off belongs to exactly one store, and everything you do (barcode scan, adding products, receiving batches, FEFO sales, markdowns, write-offs, the dashboard) happens strictly inside the **active store**.
+
+- **Default store.** On start-up, if there are no stores yet, Stockly creates «Демо-магазин». A database from an earlier version is upgraded automatically: all existing products, batches and movements are attached to this store (see "Upgrading an existing database" below).
+- **Switching.** The store dropdown in the page header lists all stores; picking one reloads the same list page in that store. «+ Новый магазин» opens a small form (name and address), creates the store and switches to it at once. `/stores` lists the stores too. The choice is remembered per browser in the `stockly_store_id` cookie (one year); without a choice, or with a stale cookie, the oldest store is used. Product, batch and movement ids are never shared between stores, so a page left open in another tab for a different store cannot change the wrong store: its forms simply answer "not found".
+- **What is per store:** products (SKU and barcode are unique *inside* a store, so two stores may sell the same barcode at their own prices), batches, sales, write-offs, the dashboard, FEFO and the pricing assistant. **Categories are shared** by all stores (they only carry the discount limit).
+- **API.** Send `X-Store-Id: <id>` to work in a store (an invalid or unknown id is an error, never a silent fallback to another store). Without the header the API uses the cookie, then the oldest store, so scripts that serve several stores should always send it. `GET/POST /api/v1/stores` list and create stores, `GET /api/v1/stores/current` shows the one in use.
+- **How it is enforced.** A request's database session is bound to its store (`app/store_scope.py`): every query on products, batches or movements gets the store filter automatically, new rows are stamped with the store, and a session without a store cannot read these tables at all. The database backs this up too: a batch or movement can only reference a product (or batch) of its own store (composite foreign keys).
+- **Demo data per store:** `python -m app.seed --store-id 2` (see "Demo data").
+
+### Upgrading an existing database
+
+Nothing to do by hand: the first start with the new code upgrades the file. SQLite cannot change the SKU and barcode uniqueness rules in place, so the `products`, `batches` and `stock_movements` tables are rebuilt in **one transaction** with ids and values unchanged, then checked with `PRAGMA foreign_key_check`. If anything is wrong the whole upgrade is rolled back and the app refuses to start (the data stays as it was). **Copy the database file before the first start anyway** (for example `Copy-Item freshprice.db freshprice.backup.db`); once stores are in use, back the file up regularly.
+
+### Before a real pilot
+
+- The pilot server must be served over **HTTPS** (phones need it for the camera and for installing the app).
+- **There is no login yet.** Anyone who can open the address can read and change every store's data, and the store choice is not a permission. Put the pilot behind a login (reverse proxy / VPN / IP allow-list) until authentication exists.
+- SQLite handles a few stores with a few cashiers well; it allows one writer at a time.
 
 ## Phones: install as an app and scan with the camera
 
@@ -85,8 +107,9 @@ $env:FRESHPRICE_DATABASE_URL = "sqlite:///./demo.db"
 
 python -m app.seed                   # add the demo; running it again changes nothing
 python -m app.seed --reset           # remove the demo products and add them again with fresh dates
-python -m app.seed --reset-all --yes # erase EVERYTHING in this database, then add the demo
+python -m app.seed --reset-all --yes # erase EVERYTHING in the chosen store, then add the demo
 python -m app.seed --today 2026-12-24   # pretend today is another date
+python -m app.seed --store-id 2      # load the demo into store 2 (default: the oldest store, «Демо-магазин»)
 
 uvicorn app.main:app --reload        # same window, so it uses the same demo.db
 ```
@@ -97,10 +120,11 @@ To go back to your real data, close the window or run `Remove-Item Env:FRESHPRIC
 How it stays safe:
 
 - Every demo product has a SKU starting with `DEMO-`. `--reset` deletes only those products together with their batches and movements. Your own products, batches and sales are never touched.
-- If the database already contains products that are not demo data, the script refuses to add the demo and tells you why. Use a separate file, `--reset-all --yes` to start clean, or `--force` to mix them on purpose.
+- If the store already contains products that are not demo data, the script refuses to add the demo and tells you why. Use a separate file, another store (`--store-id`), `--reset-all --yes` to start clean, or `--force` to mix them on purpose.
+- The demo goes into ONE store (`--store-id`, default the oldest one); other stores are never read or changed.
 - Re-running without `--reset` is a no-op: demo products that exist are skipped as a whole, so edits you made to them are kept.
-- Categories are shared. An existing category with the same name is reused (with its own discount limit) and is never deleted.
-- `--reset-all` is the only command that erases everything, and it does nothing without `--yes`.
+- Categories are shared. An existing category with the same name is reused (with its own discount limit) and is never deleted while any product of any store still uses it.
+- `--reset-all` is the only command that erases a whole store (its products, batches and movements; other stores stay), and it does nothing without `--yes`.
 - The tests never use these files: every test runs against its own in-memory database.
 
 ### 2-minute demo for a pilot store
@@ -124,12 +148,14 @@ Other good examples: `Творог 5 %` (price above the market, suggestion to m
 |---|---|---|
 | POST, GET | `/api/v1/categories` | list filter: `q` |
 | GET, PATCH | `/api/v1/categories/{id}` | |
+| POST, GET | `/api/v1/stores` | create (`name`, optional `address`) and list stores; `GET /api/v1/stores/current` is the store of this request |
 | POST, GET | `/api/v1/products` | list filters: `q` (name, SKU or barcode), `barcode` (exact), `category_id`, `status` (`active` default, `inactive`, `all`), `limit`, `offset` |
 | GET, PATCH, DELETE | `/api/v1/products/{id}` | DELETE is a soft delete (`is_active = false`) |
 
 Prices are sent as `price_minor` in tiyn (450 KZT = `45000`). `market_price_minor` is an optional reference (competitor) price in tiyn, positive when set.
-A product may have an optional `barcode`: digits only, 8 to 14 of them (spaces are removed), unique across all products including inactive ones. In PATCH, `null` clears `barcode` and `market_price_minor`. A category's `max_discount_percent` is 0–90.
-Category names are unique ignoring case; SKUs are stored upper-case and stay reserved after a soft delete.
+A product may have an optional `barcode`: digits only, 8 to 14 of them (spaces are removed), unique inside the store, including inactive products. In PATCH, `null` clears `barcode` and `market_price_minor`. A category's `max_discount_percent` is 0–90.
+Category names are unique ignoring case; SKUs are stored upper-case and stay reserved (inside their store) after a soft delete.
+Catalog, batch, movement and pricing endpoints work in one store: send `X-Store-Id` (see "Several stores").
 ## Inventory batches API
 
 | Method | Path | Notes |
@@ -190,10 +216,12 @@ app/
   main.py          application factory, routers, error handling
   config.py        settings (env-driven dataclass)
   seed.py          demo data and reset: python -m app.seed
-  database.py      engine, sessions, Base, SQLite foreign keys
-  dependencies.py  get_db, get_today
+  database.py      engine, sessions, Base, SQLite foreign keys, init_db
+  migrations.py    upgrade of single-store databases, default store
+  store_scope.py   per-store isolation of every session (see "Several stores")
+  dependencies.py  get_db (binds the request's store), get_today
   exceptions.py    domain errors -> HTTP status codes
-  models/          SQLAlchemy ORM models (catalog, inventory batches, stock movements)
+  models/          SQLAlchemy ORM models (stores, catalog, inventory batches, stock movements)
   schemas/         Pydantic models
   services/        all business logic (dashboard.py: KPIs and the attention list)
   routers/api/     JSON API under /api/v1
@@ -208,5 +236,6 @@ tests/             pytest suite
 
 - Code, database columns, API endpoints and tests are in English. UI text in templates is in Russian.
 - Business logic lives in `app/services/`. Routers only validate input, call services and return results.
+- Store-owned models (`Product`, `Batch`, `StockMovement`) use the `StoreScoped` mixin; never query them through a session that is not bound to a store, and never write raw SQL against them in application code.
 - Money is stored as integers in minor units (KZT → tiyn).
 - A batch can be sold through its `expiration_date` and is treated as expired from the next day.
