@@ -7,7 +7,8 @@ from typing import Annotated
 from fastapi import Depends, Header, Request
 from sqlalchemy.orm import Session
 
-from app.exceptions import InvalidStoreIdError
+from app.auth import Principal, request_principal
+from app.exceptions import InvalidStoreIdError, StoreAccessDeniedError
 from app.models import Store
 from app.services import stores as stores_service
 from app.store_scope import StoreNotSelectedError, bind_session_to_store
@@ -27,14 +28,32 @@ def parse_store_id(value: str) -> int | None:
     return None
 
 
+def _signed_in_store(db: Session, principal: Principal, header_value: str | None) -> Store:
+    """A store sign-in works in its own store only: the store cookie is ignored, and an `X-Store-Id`
+    header may only repeat the store's own id. Any other id - another store's or one that does not
+    exist - is the same 403, so a store cannot find out which other stores exist."""
+    if header_value is not None:
+        store_id = parse_store_id(header_value)
+        if store_id is None:
+            raise InvalidStoreIdError(f"{STORE_HEADER_NAME} must be a positive integer store id")
+        if store_id != principal.store_id:
+            raise StoreAccessDeniedError("This sign-in has no access to that store")
+    return stores_service.get_store(db, principal.store_id)
+
+
 def _resolve_store(db: Session, request: Request, header_value: str | None) -> Store | None:
     """Which store this request works in.
 
+    0. Signed in as a store: always that store (see `_signed_in_store`).
+    The owner (or everybody, when the site has no password):
     1. `X-Store-Id` header (API): must name an existing store, otherwise the request fails -
        a script never silently writes into the wrong store.
     2. The store cookie (web): a stale or damaged cookie quietly falls back to the default store.
     3. No choice made yet: the default (oldest) store.
     """
+    principal = request_principal(request)
+    if not principal.is_owner:
+        return _signed_in_store(db, principal, header_value)
     if header_value is not None:
         store_id = parse_store_id(header_value)
         if store_id is None:
@@ -56,7 +75,10 @@ def get_db(
         str | None,
         Header(
             alias=STORE_HEADER_NAME,
-            description="Store to work in (API clients). Without it the web cookie, then the default store, is used.",
+            description=(
+                "Store to work in (API clients). Without it the web cookie, then the default store, is used. "
+                "A store sign-in may only name its own store (otherwise 403 store_forbidden)."
+            ),
         ),
     ] = None,
 ) -> Iterator[Session]:
@@ -85,6 +107,24 @@ def get_current_store(request: Request, _db: Session = Depends(get_db)) -> Store
     if store is None:
         raise StoreNotSelectedError("There are no stores yet")
     return store
+
+
+def require_owner(request: Request) -> None:
+    """Only the owner may do this (create stores, set store sign-in); a store sign-in gets 403."""
+    if not request_principal(request).is_owner:
+        raise StoreAccessDeniedError("Only the owner can do this")
+
+
+def get_unscoped_db(request: Request) -> Iterator[Session]:
+    """A session not bound to any store (sign-in page): it can read stores, but no store data."""
+    session: Session = request.app.state.session_factory()
+    try:
+        yield session
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
 
 
 def get_today() -> date:

@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
+from app.auth import request_principal
 from app.services import stores as stores_service
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -21,12 +22,23 @@ def safe_return_path(value: str | None) -> str:
 
 
 def _store_context(request: Request) -> dict[str, Any]:
-    """Variables for the store switcher in the page header, available in every template."""
+    """Variables for the store switcher in the page header, available in every template.
+
+    A store sign-in sees only its own store: no switcher, no other store names anywhere on the page.
+    """
     store = getattr(request.state, "store", None)
     session = getattr(request.state, "db", None)
+    store_locked = not request_principal(request).is_owner
+    if store is None or session is None:
+        options = []
+    elif store_locked:
+        options = [store]
+    else:
+        options = stores_service.list_stores(session)
     return {
         "current_store": store,
-        "store_options": stores_service.list_stores(session) if session is not None and store is not None else [],
+        "store_locked": store_locked,
+        "store_options": options,
         "store_return_path": safe_return_path(request.url.path),
         "auth_enabled": bool(request.app.state.settings.password),
     }

@@ -23,6 +23,7 @@ from app.config import Settings
 from app.database import create_db_engine, init_db
 from app.dependencies import get_today
 from app.main import create_app
+from tests.test_store_migration import LOGIN_COLUMNS, ddl_statements, strip_store_login
 
 POSTGRES_URL = os.getenv("TEST_POSTGRES_URL", "")
 pytestmark = pytest.mark.skipif(not POSTGRES_URL, reason="TEST_POSTGRES_URL is not set")
@@ -270,3 +271,115 @@ def test_demo_seed_loads_on_postgres(engine: Engine) -> None:
         assert connection.execute(text("SELECT count(*) FROM stock_movements")).scalar_one() > 100
 
     assert seed.main(["--database-url", POSTGRES_URL, "--today", TODAY.isoformat(), "--reset-all", "--yes"]) == 0
+
+
+# --------------------------------------------------------------------------- store sign-in on PostgreSQL
+# A Neon database created by the previous deploy has no login columns: the next start adds them; every
+# later start (Render restarts, rolling deploys with two instances) must be a no-op.
+
+
+def _previous_deploy(engine: Engine) -> None:
+    init_db(engine)
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO stores (name, address, name_key, address_key, created_at) "
+                 "VALUES ('Магнум', '', 'магнум', '', now())")
+        )
+    strip_store_login(engine)
+
+
+def _login_index(engine: Engine) -> dict | None:
+    return next((i for i in inspect(engine).get_indexes("stores") if i["name"] == "uq_stores_login_key"), None)
+
+
+def test_previous_deploy_database_gets_the_sign_in_columns(engine: Engine) -> None:
+    _previous_deploy(engine)
+    statements = ddl_statements(engine)
+
+    init_db(engine)
+
+    columns = {c["name"]: str(c["type"]) for c in inspect(engine).get_columns("stores")}
+    assert columns["login"] == "VARCHAR(64)" and columns["password_hash"] == "VARCHAR(255)"
+    assert all("ADD COLUMN IF NOT EXISTS" in s for s in statements if s.startswith("ALTER"))
+    assert any(s.startswith("CREATE UNIQUE INDEX IF NOT EXISTS uq_stores_login_key") for s in statements)
+    index = _login_index(engine)
+    assert index is not None and index["unique"] and index["column_names"] == ["login_key"]
+    with engine.connect() as connection:
+        rows = connection.execute(text("SELECT name, login, password_hash FROM stores ORDER BY id")).all()
+    assert rows == [("Демо-магазин", None, None), ("Магнум", None, None)]
+
+
+def test_restarts_after_the_upgrade_run_no_schema_statements(engine: Engine) -> None:
+    _previous_deploy(engine)
+    init_db(engine)
+    statements = ddl_statements(engine)
+
+    init_db(engine)
+    init_db(engine)
+
+    assert statements == []
+
+
+def test_instances_starting_together_upgrade_the_old_database_once(engine: Engine) -> None:
+    _previous_deploy(engine)
+    errors: list[BaseException] = []
+
+    def start() -> None:
+        try:
+            other = create_db_engine(POSTGRES_URL)
+            init_db(other)
+            other.dispose()
+        except BaseException as error:  # noqa: BLE001
+            errors.append(error)
+
+    threads = [threading.Thread(target=start) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert [c["name"] for c in inspect(engine).get_columns("stores")][-3:] == list(LOGIN_COLUMNS)
+    assert _login_index(engine) is not None
+
+
+def test_the_statements_themselves_are_idempotent_on_postgres(engine: Engine) -> None:
+    """Even without the advisory lock and the checks, running the DDL twice cannot fail."""
+    init_db(engine)
+    with engine.begin() as connection:
+        for _ in range(2):
+            connection.execute(text("ALTER TABLE stores ADD COLUMN IF NOT EXISTS login VARCHAR(64)"))
+            connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_stores_login_key ON stores (login_key)"))
+
+
+def test_login_index_is_unique_and_case_folded_on_postgres(engine: Engine) -> None:
+    _previous_deploy(engine)
+    init_db(engine)
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE stores SET login = 'Abay', login_key = 'abay' WHERE name = 'Магнум'"))
+
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        connection.execute(text("UPDATE stores SET login = 'ABAY', login_key = 'abay' WHERE name = 'Демо-магазин'"))
+
+
+def test_store_sign_in_works_on_postgres(engine: Engine) -> None:
+    import base64
+
+    _previous_deploy(engine)
+    application = create_app(Settings(database_url=POSTGRES_URL, password="owner-password"))
+    owner = {"Authorization": "Basic " + base64.b64encode(b"x:owner-password").decode()}
+    with TestClient(application, follow_redirects=False) as client:
+        stores = client.get("/api/v1/stores", headers=owner).json()
+        magnum = next(store["id"] for store in stores if store["name"] == "Магнум")
+        assert client.put(
+            f"/api/v1/stores/{magnum}/credentials", json={"login": "magnum", "password": "12345678"}, headers=owner
+        ).status_code == 200
+        duplicate = client.put("/api/v1/stores/1/credentials", json={"login": "MAGNUM", "password": "12345678"}, headers=owner)
+        assert duplicate.status_code == 409
+
+        assert client.post("/login", data={"login": "Magnum", "password": "12345678"}).status_code == 303
+        assert [store["name"] for store in client.get("/api/v1/stores").json()] == ["Магнум"]
+        assert client.get("/api/v1/products", headers={"X-Store-Id": "1"}).status_code == 403
+        assert "Демо-магазин" not in client.get("/").text
+        assert client.post("/logout").status_code == 303
+        assert client.get("/api/v1/products").status_code == 401

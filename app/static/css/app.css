@@ -210,3 +210,11 @@ code {
     min-width: 14rem;
     max-width: min(20rem, 92vw);
 }
+
+/* Signed in as one store: just its name in the header */
+.store-badge {
+    max-width: 11rem;
+    font-size: .85rem;
+    font-weight: 500;
+    padding: .4rem .7rem;
+}

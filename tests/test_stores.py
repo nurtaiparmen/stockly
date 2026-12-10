@@ -484,7 +484,7 @@ def test_creating_a_store_in_the_ui_selects_it(client: TestClient) -> None:
     assert "Магазин создан и выбран" in dashboard and "Магнум Алмалы" in dashboard
     assert client.get("/api/v1/stores/current").json() == {
         "id": 2, "name": "Магнум Алмалы", "address": "ул. Фурманова, 10",
-        "created_at": client.get("/api/v1/stores/current").json()["created_at"],
+        "created_at": client.get("/api/v1/stores/current").json()["created_at"], "login": None,
     }
 
 
@@ -601,7 +601,7 @@ def test_the_dashboard_follows_the_active_store(client: TestClient, store_b: Sto
 def test_api_store_endpoints(client: TestClient) -> None:
     created = client.post("/api/v1/stores", json={"name": "Магазин Б", "address": "ул. Абая, 1"})
     assert created.status_code == 201
-    assert {"id", "name", "address", "created_at"} == set(created.json())
+    assert {"id", "name", "address", "created_at", "login"} == set(created.json())
     assert client.post("/api/v1/stores", json={"name": "магазин б", "address": "УЛ. АБАЯ, 1"}).status_code == 409
     assert client.post("/api/v1/stores", json={"name": ""}).status_code == 422
     assert client.post("/api/v1/stores", json={"name": "x", "bogus": 1}).status_code == 422

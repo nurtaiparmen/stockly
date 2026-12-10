@@ -125,7 +125,7 @@ def test_wrong_password_is_rejected(protected_client: TestClient) -> None:
     response = protected_client.post("/login", data={"password": "nope", "next": "/products"})
 
     assert response.status_code == 401
-    assert "Неверный пароль." in response.text
+    assert "Неверный логин или пароль." in response.text
     assert auth.AUTH_COOKIE_NAME not in response.cookies
     assert protected_client.get("/products").status_code == 303
 
@@ -237,9 +237,16 @@ def test_expired_token_is_rejected() -> None:
 
 
 def test_token_expiry_cannot_be_extended() -> None:
-    expires, signature = auth.make_session_token("pw").split(".")
+    *payload, expires, signature = auth.make_session_token("pw").split(".")
 
-    assert not auth.session_token_valid("pw", f"{int(expires) + 10_000_000}.{signature}")
+    assert not auth.session_token_valid("pw", ".".join([*payload, str(int(expires) + 10_000_000), signature]))
+
+
+def test_tokens_of_the_previous_format_are_not_accepted() -> None:
+    expires = int(time.time()) + 1000
+    old_style = f"{expires}.{auth.hmac.new(b'pw', f'stockly-session-v1:{expires}'.encode(), 'sha256').hexdigest()}"
+
+    assert not auth.session_token_valid("pw", old_style)
 
 
 @pytest.mark.parametrize("token", [None, "", "abc", "123.", ".abc", "x.y", "9999999999.deadbeef", "-1.abc"])

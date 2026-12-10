@@ -14,8 +14,17 @@
             Выбранный магазин запоминается на этом устройстве.
         </p>
 
+        {% if message %}
+        <div class="alert alert-success" role="status" id="store-message">{{ message }}</div>
+        {% endif %}
         {% if error_message %}
         <div class="alert alert-danger" role="alert" id="store-error">{{ error_message }}</div>
+        {% endif %}
+        {% if not auth_enabled %}
+        <div class="alert alert-secondary small" id="store-login-off">
+            Вход по логину магазина заработает, когда на сервере задан пароль владельца (STOCKLY_PASSWORD).
+            Логины и пароли можно настроить заранее.
+        </div>
         {% endif %}
 
         <div class="list-group shadow-sm" id="store-list">
@@ -37,6 +46,51 @@
                     <button class="btn btn-sm btn-outline-success" type="submit">Выбрать</button>
                 </form>
                 {% endif %}
+                {% set editing = credentials.store_id == store.id %}
+                {% set cred_errors = credentials.errors or {} if editing else {} %}
+                <details class="w-100 store-credentials" id="store-credentials-{{ store.id }}" {% if editing %}open{% endif %}>
+                    <summary class="small">
+                        {% if store.can_sign_in %}
+                        Вход для магазина: <span class="fw-semibold" data-store-login>{{ store.login }}</span>
+                        {% else %}
+                        Вход для магазина не настроен
+                        {% endif %}
+                    </summary>
+                    <form class="row g-2 align-items-start mt-1" method="post" novalidate
+                          action="{{ url_for('store_credentials_set', store_id=store.id) }}">
+                        <div class="col-sm-5">
+                            <label class="form-label small mb-1" for="cred-login-{{ store.id }}">Логин</label>
+                            <input class="form-control form-control-sm {% if 'login' in cred_errors %}is-invalid{% endif %}"
+                                   id="cred-login-{{ store.id }}" name="login" maxlength="64" required
+                                   autocomplete="off" autocapitalize="none" spellcheck="false"
+                                   value="{{ credentials.login if editing else (store.login or '') }}">
+                            {% if 'login' in cred_errors %}<div class="invalid-feedback">{{ cred_errors['login'] }}</div>{% endif %}
+                        </div>
+                        <div class="col-sm-5">
+                            <label class="form-label small mb-1" for="cred-password-{{ store.id }}">
+                                {% if store.can_sign_in %}Новый пароль{% else %}Пароль{% endif %}
+                            </label>
+                            <input class="form-control form-control-sm {% if 'password' in cred_errors %}is-invalid{% endif %}"
+                                   id="cred-password-{{ store.id }}" name="password" type="password" maxlength="128"
+                                   minlength="8" required autocomplete="new-password">
+                            {% if 'password' in cred_errors %}<div class="invalid-feedback">{{ cred_errors['password'] }}</div>{% endif %}
+                        </div>
+                        <div class="col-sm-2 d-grid">
+                            <span class="form-label small mb-1 d-none d-sm-block">&nbsp;</span>
+                            <button class="btn btn-sm btn-success" type="submit">Сохранить</button>
+                        </div>
+                    </form>
+                    {% if store.can_sign_in %}
+                    <form class="mt-2" method="post" action="{{ url_for('store_credentials_delete', store_id=store.id) }}"
+                          onsubmit="return confirm('Отключить вход для этого магазина? Все его устройства выйдут.');">
+                        <button class="btn btn-sm btn-link text-danger p-0" type="submit">Отключить вход</button>
+                    </form>
+                    {% endif %}
+                    <div class="form-text">
+                        Сотрудники входят с этим логином и паролем и видят только этот магазин.
+                        Новый пароль выводит из магазина все устройства, вошедшие со старым.
+                    </div>
+                </details>
             </div>
             {% endfor %}
         </div>

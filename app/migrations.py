@@ -14,6 +14,10 @@ recommended SQLite procedure) and is checked with `PRAGMA foreign_key_check` bef
 any failure rolls everything back and leaves the database as it was.
 
 Databases that already have the multi-store layout, and brand-new ones, are left alone.
+
+`add_store_login_columns` adds the store sign-in columns (`login`, `login_key`, `password_hash`) and the
+unique index on `login_key` to a `stores` table created before them. It runs on SQLite and PostgreSQL at
+every start and is idempotent: missing pieces are added, existing ones are left untouched.
 """
 
 from datetime import UTC, datetime
@@ -24,6 +28,10 @@ from sqlalchemy.engine import Dialect
 from sqlalchemy.schema import CreateIndex, CreateTable
 
 from app.models.stores import DEFAULT_STORE_ADDRESS, DEFAULT_STORE_NAME
+
+# Store sign-in columns, in table order. All nullable, so adding them never touches existing rows.
+STORE_LOGIN_COLUMNS = ("login", "login_key", "password_hash")
+STORE_LOGIN_INDEX = "uq_stores_login_key"
 
 # Parents first. Dropping goes in reverse, so no table is dropped while another still points at it.
 STORE_OWNED_TABLES = ("products", "batches", "stock_movements")
@@ -81,6 +89,44 @@ def upgrade_schema(engine: Engine) -> None:
     if "store_id" in {column["name"] for column in inspector.get_columns("products")}:
         return  # already multi-store
     _rebuild_with_stores(engine, [name for name in STORE_OWNED_TABLES if name in existing])
+
+
+def add_store_login_columns(engine: Engine) -> None:
+    """Give a `stores` table from an earlier version the sign-in columns and the unique login index.
+
+    Safe to run at every start, also by several instances at once:
+    - only what is missing is added (checked first, so a normal restart issues no DDL and takes no lock);
+    - the statements themselves are idempotent too: PostgreSQL uses `ADD COLUMN IF NOT EXISTS`, both
+      dialects use `CREATE UNIQUE INDEX IF NOT EXISTS`; on PostgreSQL `init_db` also holds an advisory
+      lock around schema setup;
+    - everything runs in one transaction (PostgreSQL and SQLite both have transactional DDL), so a failure
+      leaves the table as it was.
+    The new columns are NULL for every existing store: nobody can sign in as a store until the owner sets
+    a login and password.
+    """
+    from app.models.stores import Store
+
+    table = Store.__table__
+    preparer = engine.dialect.identifier_preparer
+    with engine.begin() as connection:
+        inspector = inspect(connection)
+        if not inspector.has_table(table.name):
+            return  # create_all builds it complete
+        present = {column["name"] for column in inspector.get_columns(table.name)}
+        for name in STORE_LOGIN_COLUMNS:
+            if name in present:
+                continue
+            column_type = table.c[name].type.compile(dialect=engine.dialect)
+            if_not_exists = "IF NOT EXISTS " if engine.dialect.name == "postgresql" else ""
+            connection.execute(
+                text(
+                    f"ALTER TABLE {preparer.quote(table.name)} "
+                    f"ADD COLUMN {if_not_exists}{preparer.quote(name)} {column_type}"
+                )
+            )
+        if STORE_LOGIN_INDEX not in {index["name"] for index in inspect(connection).get_indexes(table.name)}:
+            index = next(index for index in table.indexes if index.name == STORE_LOGIN_INDEX)
+            connection.execute(CreateIndex(index, if_not_exists=True))
 
 
 def _statements(table: Table, dialect: Dialect, *, if_not_exists: bool = False) -> list[str]:

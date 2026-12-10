@@ -252,3 +252,152 @@ def test_migrated_data_is_visible_only_through_its_store(tmp_path: Path) -> None
             old_products, 3, 4,
         )
     engine.dispose()
+
+
+# --------------------------------------------------------------------------- store sign-in columns
+# Databases made by the multi-store version (before store sign-in) have no login / login_key /
+# password_hash columns and no unique login index. Every start must add what is missing, and only that.
+
+LOGIN_COLUMNS = ("login", "login_key", "password_hash")
+
+
+def strip_store_login(engine) -> None:  # noqa: ANN001
+    """Turn a current database back into the multi-store layout from before store sign-in."""
+    with engine.begin() as connection:
+        connection.execute(text("DROP INDEX IF EXISTS uq_stores_login_key"))
+        for column in reversed(LOGIN_COLUMNS):
+            connection.execute(text(f"ALTER TABLE stores DROP COLUMN {column}"))
+
+
+def ddl_statements(engine):  # noqa: ANN001, ANN201
+    """Collects every ALTER / CREATE / DROP the engine runs (to prove a restart runs none)."""
+    from sqlalchemy import event
+
+    seen: list[str] = []
+
+    def record(_conn, _cursor, statement, *_args) -> None:  # noqa: ANN001
+        if statement.lstrip().upper().startswith(("ALTER", "CREATE", "DROP")):
+            seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    return seen
+
+
+def _multi_store_db_without_login(tmp_path: Path) -> str:
+    url = f"sqlite:///{(tmp_path / 'multi.db').as_posix()}"
+    engine = create_db_engine(url)
+    init_db(engine)
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO stores (name, address, name_key, address_key, created_at) "
+                 "VALUES ('Магнум', 'ул. Абая, 1', 'магнум', 'ул. абая, 1', '2026-12-01 08:00:00.000000')")
+        )
+    strip_store_login(engine)
+    engine.dispose()
+    return url
+
+
+def _store_columns(engine) -> list[str]:  # noqa: ANN001
+    return [column["name"] for column in inspect(engine).get_columns("stores")]
+
+
+def test_old_multi_store_database_gets_the_sign_in_columns(tmp_path: Path) -> None:
+    url = _multi_store_db_without_login(tmp_path)
+    engine = create_db_engine(url)
+    assert not set(LOGIN_COLUMNS) & set(_store_columns(engine))
+    stores_before = _rows(url, "stores")
+
+    init_db(engine)
+
+    assert _store_columns(engine)[-3:] == list(LOGIN_COLUMNS)
+    index = next(i for i in inspect(engine).get_indexes("stores") if i["name"] == "uq_stores_login_key")
+    assert index["unique"] and index["column_names"] == ["login_key"]
+    assert [row[:6] for row in _rows(url, "stores")] == [row[:6] for row in stores_before]
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT login, login_key, password_hash FROM stores")).all() == [(None,) * 3] * 2
+    engine.dispose()
+
+
+def test_a_restart_after_the_upgrade_runs_no_schema_statements(tmp_path: Path) -> None:
+    engine = create_db_engine(_multi_store_db_without_login(tmp_path))
+    statements = ddl_statements(engine)
+    init_db(engine)
+    assert sum("ALTER TABLE" in s for s in statements) == 3
+    assert any("CREATE UNIQUE INDEX IF NOT EXISTS uq_stores_login_key" in s for s in statements)
+    statements.clear()
+
+    init_db(engine)
+    init_db(engine)
+
+    assert statements == []
+    engine.dispose()
+
+
+def test_a_half_finished_upgrade_is_completed(tmp_path: Path) -> None:
+    url = _multi_store_db_without_login(tmp_path)
+    engine = create_db_engine(url)
+    with engine.begin() as connection:  # e.g. someone added one column by hand
+        connection.execute(text("ALTER TABLE stores ADD COLUMN login VARCHAR(64)"))
+
+    init_db(engine)
+
+    assert _store_columns(engine)[-3:] == list(LOGIN_COLUMNS)
+    assert "uq_stores_login_key" in {index["name"] for index in inspect(engine).get_indexes("stores")}
+    engine.dispose()
+
+
+def test_the_index_is_created_even_when_the_columns_already_exist(tmp_path: Path) -> None:
+    engine = create_db_engine(_multi_store_db_without_login(tmp_path))
+    init_db(engine)
+    with engine.begin() as connection:
+        connection.execute(text("DROP INDEX uq_stores_login_key"))
+
+    init_db(engine)
+
+    assert "uq_stores_login_key" in {index["name"] for index in inspect(engine).get_indexes("stores")}
+    engine.dispose()
+
+
+def test_the_sign_in_upgrade_gives_the_same_schema_as_a_fresh_database(tmp_path: Path) -> None:
+    upgraded = create_db_engine(_multi_store_db_without_login(tmp_path))
+    fresh = create_db_engine("sqlite://")
+    init_db(upgraded)
+    init_db(fresh)
+
+    for kind in ("get_columns", "get_unique_constraints", "get_indexes", "get_check_constraints"):
+        def describe(engine, kind=kind):  # noqa: ANN001, ANN202
+            items = getattr(inspect(engine), kind)("stores")
+            return sorted(repr(sorted(item.items(), key=lambda pair: pair[0])) for item in items)
+
+        assert describe(upgraded) == describe(fresh), kind
+    upgraded.dispose()
+    fresh.dispose()
+
+
+def test_the_upgraded_login_index_is_unique_but_allows_many_stores_without_login(tmp_path: Path) -> None:
+    engine = create_db_engine(_multi_store_db_without_login(tmp_path))
+    init_db(engine)
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE stores SET login = 'Abay', login_key = 'abay' WHERE id = 1"))
+
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        connection.execute(text("UPDATE stores SET login = 'ABAY', login_key = 'abay' WHERE id = 2"))
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO stores (name, address, name_key, address_key, created_at) "
+                                "VALUES ('Третий', '', 'третий', '', '2026-12-01 08:00:00.000000')"))
+        assert connection.execute(text("SELECT count(*) FROM stores WHERE login_key IS NULL")).scalar_one() == 2
+    engine.dispose()
+
+
+def test_a_store_can_sign_in_on_an_upgraded_database(tmp_path: Path) -> None:
+    import base64
+
+    url = _multi_store_db_without_login(tmp_path)
+    application = create_app(Settings(database_url=url, password="owner-password"))
+    owner = {"Authorization": "Basic " + base64.b64encode(b"x:owner-password").decode()}
+    with TestClient(application, follow_redirects=False) as client:
+        assert client.put(
+            "/api/v1/stores/2/credentials", json={"login": "magnum", "password": "12345678"}, headers=owner
+        ).status_code == 200
+        assert client.post("/login", data={"login": "magnum", "password": "12345678"}).status_code == 303
+        assert [store["name"] for store in client.get("/api/v1/stores").json()] == ["Магнум"]

@@ -23,7 +23,11 @@
     <div class="container">
         <a class="navbar-brand fw-semibold" href="{{ url_for('dashboard') }}">Stockly</a>
         {# Active store: every scan, product, batch, markdown and write-off belongs to it. #}
-        {% if current_store %}
+        {% if current_store and store_locked %}
+        {# Signed in as one store: its name only, nothing to switch to. #}
+        <span class="badge rounded-pill text-bg-light ms-2 text-truncate store-badge" id="store-badge"
+              title="{{ current_store.label }}"><span class="visually-hidden">Магазин:</span> {{ current_store.name }}</span>
+        {% elif current_store %}
         <div class="dropdown ms-2" id="store-switcher">
             <button class="btn btn-sm btn-outline-light dropdown-toggle store-toggle" type="button"
                     id="store-switcher-button" data-bs-toggle="dropdown" aria-expanded="false"
@@ -118,7 +122,7 @@
 
 {{ scanner_modal() }}
 
-{% if current_store %}
+{% if current_store and not store_locked %}
 <div class="modal fade" id="new-store-modal" tabindex="-1" aria-labelledby="new-store-title" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <form class="modal-content" method="post" action="{{ url_for('store_create') }}" id="new-store-form">

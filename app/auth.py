@@ -1,14 +1,22 @@
-"""Optional password protection of the whole site.
+"""Optional password protection of the whole site, with two kinds of sign-in.
 
-Set STOCKLY_PASSWORD to turn it on; leave it empty (local development, tests) and nothing is required.
+Set STOCKLY_PASSWORD to turn it on; leave it empty (local development, tests) and nothing is required
+(everybody then works as the owner, as before).
 
+- The owner signs in with STOCKLY_PASSWORD: every store, the store switcher, creating stores and setting
+  their sign-in.
+- A store signs in with its own login and password (set by the owner): the session is bound to that one
+  store. Its store id comes from the session only; the store cookie is ignored, an `X-Store-Id` header
+  naming any other store is refused (403), and other stores are never listed.
 - Browsers sign in on the /login page and receive a signed, expiring cookie.
-- Scripts that call /api/ can instead send HTTP Basic credentials (any user name, the password).
+- Scripts that call /api/ can instead send HTTP Basic credentials: any user name with the owner password,
+  or a store login with that store's password.
 - Left open on purpose: the login page, static files, the PWA manifest and service worker, and the health
   check (Render pings it). None of them shows store data.
 
-The cookie is an HMAC of its expiry time keyed with the password: nothing is stored on the server, and
-changing the password signs every device out.
+The cookie is `v2.<role>.<store id>.<credentials fingerprint>.<expiry>.<HMAC>`, keyed with STOCKLY_PASSWORD:
+nothing is stored on the server. Changing STOCKLY_PASSWORD signs every device out; changing (or removing)
+a store's password signs that store's devices out, because the fingerprint no longer matches.
 """
 
 import base64
@@ -16,10 +24,14 @@ import binascii
 import hashlib
 import hmac
 import time
+from dataclasses import dataclass
 from urllib.parse import quote
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, RedirectResponse, Response
+
+from app.services import stores as stores_service
 
 AUTH_COOKIE_NAME = "stockly_auth"
 SESSION_SECONDS = 30 * 24 * 3600  # a phone stays signed in for 30 days
@@ -28,26 +40,83 @@ LOGIN_PATH = "/login"
 PUBLIC_PATHS = frozenset({LOGIN_PATH, "/manifest.json", "/sw.js", "/api/v1/health"})
 PUBLIC_PREFIXES = ("/static/",)
 
+_TOKEN_VERSION = "v2"
+_OWNER_ROLE = "owner"
+_STORE_ROLE = "store"
+_NO_FINGERPRINT = "-"
+_MAX_STORE_ID_DIGITS = 18
 
-def _signature(password: str, expires: int) -> str:
-    return hmac.new(password.encode(), f"stockly-session-v1:{expires}".encode(), hashlib.sha256).hexdigest()
+
+@dataclass(frozen=True)
+class Principal:
+    """Who is signed in: the owner (`store_id` None) or one store."""
+
+    store_id: int | None = None
+
+    @property
+    def is_owner(self) -> bool:
+        return self.store_id is None
 
 
-def make_session_token(password: str, now: float | None = None) -> str:
+OWNER = Principal()
+
+
+@dataclass(frozen=True)
+class SessionToken:
+    store_id: int | None
+    fingerprint: str | None
+    expires: int
+
+
+def _signature(password: str, payload: str) -> str:
+    return hmac.new(password.encode(), f"stockly-session:{payload}".encode(), hashlib.sha256).hexdigest()
+
+
+def make_session_token(
+    password: str, principal: Principal = OWNER, fingerprint: str | None = None, now: float | None = None
+) -> str:
     expires = int((time.time() if now is None else now) + SESSION_SECONDS)
-    return f"{expires}.{_signature(password, expires)}"
+    if principal.is_owner:
+        payload = f"{_TOKEN_VERSION}.{_OWNER_ROLE}.0.{_NO_FINGERPRINT}.{expires}"
+    else:
+        if not fingerprint or not fingerprint.isalnum():
+            raise ValueError("a store session needs the store's credentials fingerprint")
+        payload = f"{_TOKEN_VERSION}.{_STORE_ROLE}.{principal.store_id}.{fingerprint}.{expires}"
+    return f"{payload}.{_signature(password, payload)}"
+
+
+def read_session_token(password: str, token: str | None, now: float | None = None) -> SessionToken | None:
+    """The contents of a cookie that is genuine and not expired, else None. Does not look at the database."""
+    if not token:
+        return None
+    parts = token.split(".")
+    if len(parts) != 6:
+        return None
+    version, role, store_text, fingerprint, expires_text, signature = parts
+    if version != _TOKEN_VERSION or not expires_text.isdigit():
+        return None
+    payload = ".".join(parts[:5])
+    if not hmac.compare_digest(signature.encode(), _signature(password, payload).encode()):
+        return None
+    expires = int(expires_text)
+    if expires < (time.time() if now is None else now):
+        return None
+    if role == _OWNER_ROLE and store_text == "0" and fingerprint == _NO_FINGERPRINT:
+        return SessionToken(None, None, expires)
+    if (
+        role == _STORE_ROLE
+        and store_text.isdigit()
+        and len(store_text) <= _MAX_STORE_ID_DIGITS
+        and int(store_text) >= 1
+        and fingerprint.isalnum()
+    ):
+        return SessionToken(int(store_text), fingerprint, expires)
+    return None
 
 
 def session_token_valid(password: str, token: str | None, now: float | None = None) -> bool:
-    if not token or "." not in token:
-        return False
-    expires_text, signature = token.split(".", 1)
-    if not expires_text.isdigit():
-        return False
-    expires = int(expires_text)
-    if expires < (time.time() if now is None else now):
-        return False
-    return hmac.compare_digest(signature.encode(), _signature(password, expires).encode())
+    """Genuine and not expired (signature and expiry only; a store token is also checked against the database)."""
+    return read_session_token(password, token, now) is not None
 
 
 def password_matches(password: str, candidate: str) -> bool:
@@ -57,8 +126,8 @@ def password_matches(password: str, candidate: str) -> bool:
     )
 
 
-def basic_auth_password(header: str | None) -> str | None:
-    """Password from an `Authorization: Basic ...` header (the user name is ignored), or None."""
+def basic_auth_credentials(header: str | None) -> tuple[str, str] | None:
+    """(user name, password) from an `Authorization: Basic ...` header, or None."""
     if not header:
         return None
     scheme, _, value = header.partition(" ")
@@ -68,8 +137,14 @@ def basic_auth_password(header: str | None) -> str | None:
         decoded = base64.b64decode(value.strip(), validate=True).decode()
     except (binascii.Error, UnicodeDecodeError):
         return None
-    _, separator, secret = decoded.partition(":")
-    return secret if separator else None
+    user, separator, secret = decoded.partition(":")
+    return (user, secret) if separator else None
+
+
+def basic_auth_password(header: str | None) -> str | None:
+    """Password from an `Authorization: Basic ...` header (the user name is ignored), or None."""
+    credentials = basic_auth_credentials(header)
+    return credentials[1] if credentials else None
 
 
 def safe_next_path(value: str | None) -> str:
@@ -84,17 +159,50 @@ def is_public(path: str) -> bool:
     return path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES)
 
 
-def is_authenticated(password: str, request: Request) -> bool:
-    if session_token_valid(password, request.cookies.get(AUTH_COOKIE_NAME)):
-        return True
-    supplied = basic_auth_password(request.headers.get("authorization"))
-    return supplied is not None and password_matches(password, supplied)
+def authenticate(request: Request) -> Principal | None:
+    """Who sent this request (cookie first, then HTTP Basic), or None. Needs protection to be on.
+
+    A store cookie is only accepted while that store exists and still has the same login and password.
+    Runs blocking database work: call it from a worker thread (sync endpoints already are).
+    """
+    password: str = request.app.state.settings.password
+    token = read_session_token(password, request.cookies.get(AUTH_COOKIE_NAME))
+    if token is not None:
+        if token.store_id is None:
+            return OWNER
+        with request.app.state.session_factory() as db:
+            if stores_service.find_signed_in_store(db, token.store_id, token.fingerprint or "") is not None:
+                return Principal(token.store_id)
+    credentials = basic_auth_credentials(request.headers.get("authorization"))
+    if credentials is None:
+        return None
+    user, secret = credentials
+    if password_matches(password, secret):
+        return OWNER
+    if user.strip():
+        with request.app.state.session_factory() as db:
+            store = stores_service.authenticate_store(db, user, secret)
+            if store is not None:
+                return Principal(store.id)
+    return None
 
 
-def set_session_cookie(response: Response, request: Request, password: str) -> None:
+def request_principal(request: Request) -> Principal:
+    """Who this request acts as. Without site protection everybody is the owner (local development, tests)."""
+    principal = getattr(request.state, "principal", None)
+    return principal if isinstance(principal, Principal) else OWNER
+
+
+def set_session_cookie(
+    response: Response,
+    request: Request,
+    password: str,
+    principal: Principal = OWNER,
+    fingerprint: str | None = None,
+) -> None:
     response.set_cookie(
         AUTH_COOKIE_NAME,
-        make_session_token(password),
+        make_session_token(password, principal, fingerprint),
         max_age=SESSION_SECONDS,
         path="/",
         httponly=True,
@@ -111,8 +219,15 @@ def install_auth(app: FastAPI, password: str) -> None:
     @app.middleware("http")
     async def require_password(request: Request, call_next):  # noqa: ANN001, ANN202
         path = request.url.path
-        if is_public(path) or is_authenticated(password, request):
+        if is_public(path):
             return await call_next(request)
+        principal = await run_in_threadpool(authenticate, request)
+        if principal is not None:
+            request.state.principal = principal  # read by get_db: binds the request to the signed-in store
+            response = await call_next(request)
+            # Store data must not stay in the browser cache: after "Выйти" the Back button would show it.
+            response.headers.setdefault("Cache-Control", "no-store")
+            return response
         if path.startswith("/api/"):
             return JSONResponse(
                 status_code=401,

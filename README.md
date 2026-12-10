@@ -60,14 +60,30 @@ One database can serve several stores. Every product, batch, sale and write-off 
 - **How it is enforced.** A request's database session is bound to its store (`app/store_scope.py`): every query on products, batches or movements gets the store filter automatically, new rows are stamped with the store, and a session without a store cannot read these tables at all. The database backs this up too: a batch or movement can only reference a product (or batch) of its own store (composite foreign keys).
 - **Demo data per store:** `python -m app.seed --store-id 2` (see "Demo data").
 
+### Store sign-in (one session = one store)
+
+With `STOCKLY_PASSWORD` set there are two kinds of sign-in on `/login`:
+
+| Who | Login field | Password | Sees |
+| --- | --- | --- | --- |
+| Owner | empty | `STOCKLY_PASSWORD` | every store: switcher, `/stores`, creating stores, setting store sign-in |
+| Store staff | the store's login (e.g. `abay-12`, case-insensitive) | that store's password | **only that store** |
+
+- **Setting it up.** The owner opens `/stores`, expands «Вход для магазина» under a store and saves a login (3-64 letters, digits, `.`, `-`, `_`) and a password (8-128 characters). A login belongs to one store only. «Отключить вход» turns it off. API: `PUT /api/v1/stores/{id}/credentials` (`{"login": ..., "password": ...}`) and `DELETE /api/v1/stores/{id}/credentials`, owner only. Passwords are stored as salted scrypt hashes (standard library).
+- **What a store session can do.** Its store id comes from the session only: the `stockly_store_id` cookie is ignored, the header shows the store name instead of the switcher, and no other store name appears on any page or in `GET /api/v1/stores`. `/stores`, creating stores, switching to another store and changing sign-in answer **403**; an `X-Store-Id` header naming any store but its own (another store or one that does not exist: the same answer, so nothing is revealed) is **403 `store_forbidden`**; a product, batch or movement id of another store is **404**, as before.
+- **Signing out.** «Выйти» (on phones: in the ☰ menu) deletes the session cookie and the store choice. Signed-in pages are sent with `Cache-Control: no-store`, so the Back button cannot show them after signing out.
+- **Who gets signed out when.** A new password for a store (or «Отключить вход») signs every device of that store out at its next request. A new `STOCKLY_PASSWORD` signs everyone out (owner and all stores). Sessions last 30 days.
+- **Scripts.** HTTP Basic: a store login with its password (bound to that store), or any user name with `STOCKLY_PASSWORD` (owner).
+- Without `STOCKLY_PASSWORD` (local development) nobody signs in and everybody works as the owner; store logins can still be prepared on `/stores`.
+
 ### Upgrading an existing database
 
-Nothing to do by hand: the first start with the new code upgrades the file. SQLite cannot change the SKU and barcode uniqueness rules in place, so the `products`, `batches` and `stock_movements` tables are rebuilt in **one transaction** with ids and values unchanged, then checked with `PRAGMA foreign_key_check`. If anything is wrong the whole upgrade is rolled back and the app refuses to start (the data stays as it was). **Copy the database file before the first start anyway** (for example `Copy-Item freshprice.db freshprice.backup.db`); once stores are in use, back the file up regularly.
+Nothing to do by hand: the first start with the new code upgrades the database. A database from the multi-store version (SQLite or PostgreSQL/Neon) gets three empty columns in `stores` (`login`, `login_key`, `password_hash`) and the unique index `uq_stores_login_key`; this check runs at every start, adds only what is missing (`ADD COLUMN IF NOT EXISTS` on PostgreSQL, `CREATE UNIQUE INDEX IF NOT EXISTS`, one transaction, under the start-up lock on PostgreSQL) and issues no schema statements at all once the columns and the index exist. For a single-store file from an earlier version: SQLite cannot change the SKU and barcode uniqueness rules in place, so the `products`, `batches` and `stock_movements` tables are rebuilt in **one transaction** with ids and values unchanged, then checked with `PRAGMA foreign_key_check`. If anything is wrong the whole upgrade is rolled back and the app refuses to start (the data stays as it was). **Copy the database file before the first start anyway** (for example `Copy-Item freshprice.db freshprice.backup.db`); once stores are in use, back the file up regularly.
 
 ### Before a real pilot
 
 - The pilot server must be served over **HTTPS** (phones need it for the camera and for installing the app).
-- **Set `STOCKLY_PASSWORD`** (see "Deploy to Render with Neon"). Without it anyone who can open the address can read and change every store's data; the store choice is not a permission.
+- **Set `STOCKLY_PASSWORD`** (see "Deploy to Render with Neon") and give each store **its own login** (see "Store sign-in"). Without the password anyone who can open the address can read and change every store's data. Only the owner should know `STOCKLY_PASSWORD`: with it the store choice is not a permission.
 - SQLite handles a few stores with a few cashiers well, but it allows one writer at a time. For a cloud pilot use PostgreSQL (Neon).
 
 ## Deploy to Render with Neon (PostgreSQL)
@@ -82,7 +98,7 @@ Stockly runs on SQLite (local files, the default) or PostgreSQL, chosen by `FRES
 
 On start-up the tables and the default store «Демо-магазин» are created automatically (on a clean PostgreSQL database too). Two instances starting at once (a Render deploy) are serialised by a database lock. Money columns are `BIGINT` on PostgreSQL, so amounts up to 1 billion KZT fit.
 
-**Site password.** If `STOCKLY_PASSWORD` is set, every page and the whole API require it: browsers get a sign-in page (a cookie keeps the device signed in for 30 days; «Выйти» is in the header), scripts can use HTTP Basic (any user name, the password as password). Open without a password: the sign-in page, static files, the PWA manifest and service worker, and `/api/v1/health` (Render's health check). Changing the password signs every device out. If the variable is empty, nothing is required (local development, tests).
+**Site password.** If `STOCKLY_PASSWORD` is set, every page and the whole API require a sign-in: the owner with this password, a store with its own login (see "Store sign-in"). Browsers get a sign-in page (a cookie keeps the device signed in for 30 days; «Выйти» is in the header), scripts can use HTTP Basic. Open without signing in: the sign-in page, static files, the PWA manifest and service worker, and `/api/v1/health` (Render's health check). Changing the password signs every device out. If the variable is empty, nothing is required (local development, tests).
 
 **Render + Neon, step by step**
 
@@ -94,11 +110,11 @@ On start-up the tables and the default store «Демо-магазин» are cre
    | Variable | Value |
    | --- | --- |
    | `FRESHPRICE_DATABASE_URL` | the Neon connection string |
-   | `STOCKLY_PASSWORD` | a long password (the whole pilot shares it) |
+   | `STOCKLY_PASSWORD` | a long password for the owner only (stores get their own logins) |
    | `FORWARDED_ALLOW_IPS` | `*` (already in `render.yaml`; makes redirects and cookies use https) |
    | `PYTHON_VERSION` | `3.12.8` (already in `render.yaml`) |
 
-5. Open the service URL, sign in, and create the shops with «+ Новый магазин». Add demo data to one store only if you want it: `python -m app.seed --database-url "<neon url>" --store-id 1`.
+5. Open the service URL, sign in as the owner (empty login), create the shops with «+ Новый магазин», and give each one a login and password on `/stores`. Add demo data to one store only if you want it: `python -m app.seed --database-url "<neon url>" --store-id 1`.
 
 The free Render plan sleeps after about 15 minutes without requests (the first request afterwards takes up to a minute) and Neon scales to zero too; use a paid Render instance for a real pilot. Back up the Neon database (Neon branches / `pg_dump`) before a release that changes the schema.
 
@@ -251,10 +267,10 @@ app/
   config.py        settings (env-driven dataclass)
   seed.py          demo data and reset: python -m app.seed
   database.py      engine (SQLite or PostgreSQL), sessions, Base, init_db
-  auth.py          optional site password (STOCKLY_PASSWORD)
-  migrations.py    upgrade of single-store databases, default store
+  auth.py          optional sign-in: owner (STOCKLY_PASSWORD) or one store (its login)
+  migrations.py    upgrade of older databases (stores, store sign-in columns), default store
   store_scope.py   per-store isolation of every session (see "Several stores")
-  dependencies.py  get_db (binds the request's store), get_today
+  dependencies.py  get_db (binds the request's store; a store sign-in only its own), get_today
   exceptions.py    domain errors -> HTTP status codes
   models/          SQLAlchemy ORM models (stores, catalog, inventory batches, stock movements)
   schemas/         Pydantic models

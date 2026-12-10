@@ -105,3 +105,16 @@ class InvalidStoreIdError(BusinessRuleError):
     """The X-Store-Id header is not a valid store id."""
 
     code = "invalid_store_id"
+
+
+class DuplicateStoreLoginError(ConflictError):
+    """Another store already signs in with this login."""
+
+    code = "duplicate_store_login"
+
+
+class StoreAccessDeniedError(DomainError):
+    """The signed-in store asked for another store, or for something only the owner may do."""
+
+    status_code = 403
+    code = "store_forbidden"

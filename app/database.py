@@ -117,8 +117,11 @@ def init_db(engine: Engine) -> None:
 
 
 def _prepare_schema(engine: Engine, upgrade_schema, ensure_default_store) -> None:  # noqa: ANN001
+    from app.migrations import add_store_login_columns
+
     upgrade_schema(engine)  # a single-store SQLite database becomes multi-store (existing rows -> default store)
     Base.metadata.create_all(engine)
+    add_store_login_columns(engine)  # stores created before store sign-in get login / password_hash columns
     try:
         ensure_default_store(engine)
     except IntegrityError:

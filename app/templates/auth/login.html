@@ -16,16 +16,24 @@
     <div class="card shadow-sm">
         <div class="card-body p-4">
             <h1 class="h4 text-success mb-1">Stockly</h1>
-            <p class="text-secondary mb-3">Введите пароль, чтобы открыть учёт магазинов.</p>
+            <p class="text-secondary mb-3">Войдите в свой магазин по логину и паролю.</p>
             {% if error %}
             <div class="alert alert-danger py-2" role="alert" id="login-error">{{ error }}</div>
             {% endif %}
             <form method="post" action="{{ url_for('login') }}" id="login-form">
                 <input type="hidden" name="next" value="{{ next_path }}">
                 <div class="mb-3">
+                    <label class="form-label" for="login-login">Логин магазина</label>
+                    <input class="form-control form-control-lg" type="text" name="login" id="login-login"
+                           value="{{ login }}" maxlength="64" autocomplete="username" autocapitalize="none"
+                           autocorrect="off" spellcheck="false" aria-describedby="login-login-help"
+                           {% if not login %}autofocus{% endif %}>
+                    <div class="form-text" id="login-login-help">Владелец оставляет поле пустым.</div>
+                </div>
+                <div class="mb-3">
                     <label class="form-label" for="login-password">Пароль</label>
                     <input class="form-control form-control-lg" type="password" name="password" id="login-password"
-                           autocomplete="current-password" required autofocus>
+                           autocomplete="current-password" required {% if login %}autofocus{% endif %}>
                 </div>
                 <button class="btn btn-success btn-lg w-100" type="submit">Войти</button>
             </form>
