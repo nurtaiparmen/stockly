@@ -212,14 +212,15 @@ Stock value at cost: 720 695 KZT; potential loss on expired stock: 15 600 KZT.
 The full two-week history is about 3000 small database round trips: a few seconds locally, but a few minutes from a laptop to Neon. Pick the store, then load it (PowerShell, in the project folder with the venv active):
 
 ```powershell
-$env:FRESHPRICE_DATABASE_URL = "postgresql://...neon connection string..."
+# Single quotes, and the exact value from Render -> Environment (the same string the site uses).
+$env:FRESHPRICE_DATABASE_URL = 'postgresql://...neon connection string...'
 python -m app.seed --list-stores
 python -m app.seed --store-id 2 --today 2026-12-24 --reset          # full history (a few minutes)
 python -m app.seed --store-id 2 --today 2026-12-24 --reset --history-days 0   # about half a minute, no sales history
 Remove-Item Env:FRESHPRICE_DATABASE_URL
 ```
 
-Run it the evening before or the morning of the demo: expiry statuses are counted from `--today`. A store that already has real products is refused unless you pass `--force` (better: use a separate demo store, created on `/stores`).
+Run it the evening before or the morning of the demo: expiry statuses are counted from `--today`, while the site always uses the real date, so a demo seeded for a later day shows its 35 products but an empty red zone until that day (the seed prints a `Note:` about it). A store that already has real products is refused unless you pass `--force` (better: use a separate demo store, created on `/stores`).
 
 How it stays safe:
 
@@ -230,6 +231,14 @@ How it stays safe:
 - Categories are shared. An existing category with the same name is reused (with its own discount limit) and is never deleted while any product of any store still uses it.
 - `--reset-all` is the only command that erases a whole store (its products, batches and movements; other stores stay), and it does nothing without `--yes`.
 - The tests never use these files: every test runs against its own in-memory database.
+
+### The site shows «Активных товаров (SKU): 0»
+
+The dashboard counts the active products of the store you are signed in to. Zero means that store of that database has no products yet:
+
+1. `https://<your-service>.onrender.com/api/v1/health` must say `"backend": "postgresql"`. On Render the app refuses to start without a PostgreSQL `FRESHPRICE_DATABASE_URL` (it would otherwise run on a throw-away SQLite file), and the Render log shows `Stockly database: postgresql://user:***@host/db` at every start.
+2. `python -m app.seed --list-stores` prints `Database: ...` (password hidden): the host and database must be the same as in that Render log line. `password authentication failed` means the local string is not the one Render uses: copy it again from Render (or reset the role's password in Neon and update both places).
+3. The store you see on the site must have products in the `--list-stores` table; load the demo into exactly that id with `--store-id N`.
 
 ### 2-minute demo for a pilot store
 

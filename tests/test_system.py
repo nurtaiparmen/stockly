@@ -12,7 +12,7 @@ def test_health_endpoint(client: TestClient) -> None:
     response = client.get("/api/v1/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "database": "ok", "foreign_keys": True}
+    assert response.json() == {"status": "ok", "database": "ok", "foreign_keys": True, "backend": "sqlite"}
 
 
 def test_sqlite_foreign_keys_are_enforced(db_session: Session) -> None:

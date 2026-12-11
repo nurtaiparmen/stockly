@@ -38,10 +38,11 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from sqlalchemy import delete, event, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.database import create_db_engine, create_session_factory, init_db
+from app.database import create_db_engine, create_session_factory, describe_database_url, init_db
 from app.exceptions import DuplicateBarcodeError
 from app.models import Batch, Category, Product, StockMovement, Store
 from app.schemas.catalog import CategoryCreate, ProductCreate
@@ -533,16 +534,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ValueError as error:
         print(f"Error: {error}")
         return 2
+    # Which database (password hidden): compare it with FRESHPRICE_DATABASE_URL on Render.
+    print(f"Database: {describe_database_url(database_url)}")
     # The history is hundreds of small transactions; skipping fsync makes loading a demo file take
     # seconds instead of minutes. Only an operating-system crash mid-load could hurt it (just reload).
     if engine.dialect.name == "sqlite":
         event.listen(engine, "connect", lambda connection, _record: connection.execute("PRAGMA synchronous=OFF"))
+    try:
+        return _run(args, engine, today)
+    except OperationalError as error:
+        print(_connection_hint(error))
+        return 2
+    finally:
+        engine.dispose()
+
+
+def _connection_hint(error: OperationalError) -> str:
+    """A short ASCII explanation instead of a traceback when the database cannot be reached."""
+    reason = str(error.orig).strip().splitlines()[0] if error.orig is not None else str(error)
+    hint = f"Error: cannot connect to the database: {reason}"
+    if "password authentication failed" in reason:
+        hint += (
+            "\nThe user name or password in the URL is not the one the database expects. Copy the exact value of "
+            "FRESHPRICE_DATABASE_URL from Render (Dashboard -> Environment) and set it in single quotes:\n"
+            "  $env:FRESHPRICE_DATABASE_URL = 'postgresql://...'"
+        )
+    return hint.encode("ascii", "replace").decode("ascii")
+
+
+def _run(args: argparse.Namespace, engine, today: date) -> int:  # noqa: ANN001
     if args.list_stores:
-        try:
-            init_db(engine)
-            _print_stores(engine)
-        finally:
-            engine.dispose()
+        init_db(engine)
+        _print_stores(engine)
         return 0
     session = create_session_factory(engine)()
     try:
@@ -575,7 +598,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         summary = summarize_store(session, today)
     finally:
         session.close()
-        engine.dispose()
 
     if report.products_created == 0:
         print(f"Demo data is already in place ({report.products_skipped} products); nothing changed. "
@@ -589,6 +611,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     for line in summary.lines(today):
         print(line)
+    if today != date.today():
+        print(f"Note: the demo dates are relative to {today.isoformat()}. The site uses the real date, so until then "
+              "its red zone and expiry statuses differ from this summary; run --reset on the day to refresh them.")
     return 0
 
 

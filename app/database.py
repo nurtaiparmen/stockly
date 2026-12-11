@@ -63,6 +63,15 @@ def normalize_database_url(database_url: str) -> str:
     return url
 
 
+def describe_database_url(database_url: str) -> str:
+    """The URL with the password hidden: safe to print in logs and the seed output."""
+    url = normalize_database_url(database_url)
+    try:
+        return make_url(url).render_as_string(hide_password=True)
+    except ArgumentError:
+        return "<unparsable database URL>"
+
+
 def create_db_engine(database_url: str) -> Engine:
     """Engine for SQLite (local development, tests) or PostgreSQL (production, e.g. Neon)."""
     url = normalize_database_url(database_url)

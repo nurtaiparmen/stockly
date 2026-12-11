@@ -161,7 +161,7 @@ def test_a_store_that_already_exists_is_kept(engine: Engine) -> None:
 
 
 def test_health_reports_a_working_database(client: TestClient) -> None:
-    assert client.get("/api/v1/health").json() == {"status": "ok", "database": "ok", "foreign_keys": True}
+    assert client.get("/api/v1/health").json() == {"status": "ok", "database": "ok", "foreign_keys": True, "backend": "postgresql"}
 
 
 # --------------------------------------------------------------------------- the business flow
@@ -445,3 +445,17 @@ def test_error_pages_never_leave_a_connection_open_on_postgres(engine: Engine) -
             text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle in transaction'")
         ).scalar_one()
     assert idle == 0
+
+
+def test_seed_cli_explains_a_wrong_password(capsys: pytest.CaptureFixture[str]) -> None:
+    from sqlalchemy import make_url
+
+    from app import seed
+
+    wrong = make_url(POSTGRES_URL).set(password="definitely-not-the-password").render_as_string(hide_password=False)
+
+    assert seed.main(["--database-url", wrong, "--list-stores"]) == 2
+
+    out = capsys.readouterr().out
+    assert "definitely-not-the-password" not in out  # the URL is shown with ***
+    assert "Error: cannot connect to the database" in out

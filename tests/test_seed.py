@@ -571,6 +571,7 @@ def test_cli_lists_the_stores_with_logins_and_product_counts(tmp_path: Path, cap
     assert seed.main(["--database-url", url, "--list-stores"]) == 0
 
     lines = capsys.readouterr().out.splitlines()
+    assert lines.pop(0) == f"Database: {url}"  # no password in a SQLite URL
     assert lines[0].split() == ["id", "products", "login", "store"]
     assert lines[1].split()[:3] == ["1", str(DEMO_PRODUCT_COUNT), "-"]
     assert lines[2].split()[:3] == ["2", "0", "magnum"] and "Магнум Алмалы — ул. Фурманова, 10" in lines[2]
@@ -591,5 +592,48 @@ def test_cli_seeds_the_chosen_store_only(tmp_path: Path, capsys: pytest.CaptureF
     assert f"Store id {second}" in capsys.readouterr().out
 
     seed.main(["--database-url", url, "--list-stores"])
-    rows = {line.split()[0]: line.split()[1] for line in capsys.readouterr().out.splitlines()[1:]}
+    rows = {line.split()[0]: line.split()[1] for line in capsys.readouterr().out.splitlines()[2:]}  # after "Database:" and the header
     assert rows == {"1": "0", str(second): str(DEMO_PRODUCT_COUNT)}
+
+
+def test_cli_names_the_database_without_its_password(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    url = f"sqlite:///{(tmp_path / 'named.db').as_posix()}"
+
+    assert seed.main(["--database-url", url, "--history-days", "0"]) == 0
+
+    assert capsys.readouterr().out.splitlines()[0] == f"Database: {url}"
+
+
+def test_cli_explains_a_database_it_cannot_open_instead_of_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    url = f"sqlite:///{(tmp_path / 'missing-folder' / 'x.db').as_posix()}"
+
+    assert seed.main(["--database-url", url, "--list-stores"]) == 2
+
+    out = capsys.readouterr().out
+    assert "Error: cannot connect to the database: unable to open database file" in out
+    assert out.isascii()
+
+
+def test_password_failure_hint_tells_where_to_copy_the_url() -> None:
+    from sqlalchemy.exc import OperationalError
+
+    error = OperationalError("SELECT 1", {}, Exception('FATAL:  password authentication failed for user "neondb_owner"'))
+
+    hint = seed._connection_hint(error)
+
+    assert 'password authentication failed for user "neondb_owner"' in hint
+    assert "Render" in hint and "$env:FRESHPRICE_DATABASE_URL = 'postgresql://" in hint
+    assert hint.isascii()
+
+
+def test_cli_warns_when_the_demo_date_is_not_today(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    url = f"sqlite:///{(tmp_path / 'future.db').as_posix()}"
+    future = date.today() + timedelta(days=13)
+
+    assert seed.main(["--database-url", url, "--history-days", "0", "--today", future.isoformat()]) == 0
+    assert f"Note: the demo dates are relative to {future.isoformat()}" in capsys.readouterr().out
+
+    assert seed.main(["--database-url", url, "--history-days", "0", "--reset"]) == 0  # real date: no note
+    assert "Note:" not in capsys.readouterr().out

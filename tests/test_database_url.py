@@ -89,3 +89,37 @@ def test_blank_environment_variables_fall_back_to_the_defaults(monkeypatch: pyte
 
     assert settings.database_url == DEFAULT_DATABASE_URL
     assert settings.password == ""
+
+
+# --- Which database is really in use (diagnostics for "the site shows 0 products") ---
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("postgres://neondb_owner:npg_secret@ep-x.neon.tech/neondb?sslmode=require",
+         "postgresql://neondb_owner:***@ep-x.neon.tech/neondb?sslmode=require"),
+        ("sqlite:///./local.db", "sqlite:///./local.db"),
+        ("not a url", "<unparsable database URL>"),
+    ],
+)
+def test_describe_database_url_hides_the_password(given: str, expected: str) -> None:
+    assert database.describe_database_url(given) == expected
+
+
+def test_on_render_the_app_refuses_to_start_without_postgresql() -> None:
+    from app.main import DatabaseNotConfiguredError, check_production_database
+
+    with pytest.raises(DatabaseNotConfiguredError, match="FRESHPRICE_DATABASE_URL"):
+        check_production_database("sqlite", {"RENDER": "true"})
+    check_production_database("postgresql", {"RENDER": "true"})  # the real setup
+    check_production_database("sqlite", {})  # local development and tests
+    check_production_database("sqlite", {"RENDER": " "})
+
+
+def test_create_app_on_render_with_an_empty_database_variable_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.main import DatabaseNotConfiguredError, create_app
+
+    monkeypatch.setenv("RENDER", "true")
+    with pytest.raises(DatabaseNotConfiguredError):
+        create_app(Settings(database_url="sqlite://"))
